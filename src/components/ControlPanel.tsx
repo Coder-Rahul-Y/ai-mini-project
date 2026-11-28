@@ -1,0 +1,128 @@
+"use client";
+import { useSimStore } from "../store/useSimStore";
+import type { Task, TerrainKind } from "../types";
+
+interface Props {
+  onEvolve: () => void;
+  onPause: () => void;
+  onResume: () => void;
+  onWatchBest: () => void;
+  onWatchRandom: () => void;
+  onStep: () => void;
+  onExport: () => void;
+  onImport: (file: File) => void;
+}
+
+const TASKS: Task[] = ["run", "jump", "survive"];
+const TERRAINS: TerrainKind[] = ["flat", "obstacles", "holes", "stairs"];
+
+export default function ControlPanel(props: Props) {
+  const status = useSimStore((s) => s.status);
+  const task = useSimStore((s) => s.task);
+  const terrainKind = useSimStore((s) => s.terrainKind);
+  const morphology = useSimStore((s) => s.morphology);
+  const generation = useSimStore((s) => s.generation);
+
+  const { setTask, setTerrain, setMorphology } = useSimStore.getState();
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        {status !== "running" ? (
+          <button
+            onClick={props.onEvolve}
+            className="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+          >
+            {generation === 0 ? "Evolve" : "Evolve more"}
+          </button>
+        ) : (
+          <button
+            onClick={props.onPause}
+            className="rounded bg-amber-500 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-400"
+          >
+            Pause
+          </button>
+        )}
+        {status === "idle" && generation > 0 && (
+          <button onClick={props.onResume} className="rounded bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">
+            Resume
+          </button>
+        )}
+        <button onClick={props.onStep} className="rounded bg-slate-200 px-3 py-2 text-sm font-semibold text-slate-700">
+          Step
+        </button>
+        <button onClick={props.onWatchBest} className="rounded bg-sky-600 px-3 py-2 text-sm font-semibold text-white">
+          👁 Watch best
+        </button>
+        <button onClick={props.onWatchRandom} className="rounded bg-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">
+          Watch random
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-500">Task</span>
+          <select
+            className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
+            value={task}
+            onChange={(e) => setTask(e.target.value as Task)}
+          >
+            {TASKS.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-500">Morphology</span>
+          <select
+            className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
+            value={morphology.id}
+            onChange={(e) => setMorphology(e.target.value)}
+          >
+            {["jamper", "walker", "bug", "snake", "tipper", "crawler"].map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-500">Terrain</span>
+          <select
+            className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
+            value={terrainKind}
+            onChange={(e) => setTerrain(e.target.value as TerrainKind)}
+          >
+            {TERRAINS.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-500">Seed</span>
+          <div className="flex items-center gap-2">
+            <input
+              className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
+              value={useSimStore((s) => s.config.seed) as number}
+              onChange={(e) => useSimStore.getState().setConfig({ seed: Number(e.target.value) })}
+            />
+          </div>
+        </label>
+      </div>
+
+      <div className="flex gap-2">
+        <button onClick={props.onExport} className="rounded bg-slate-200 px-3 py-1.5 text-sm text-slate-700">
+          Export best
+        </button>
+        <label className="rounded bg-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-300">
+          Import
+          <input type="file" accept=".json" className="hidden" onChange={(e) => e.target.files?.[0] && props.onImport(e.target.files[0])} />
+        </label>
+      </div>
+    </div>
+  );
+}
