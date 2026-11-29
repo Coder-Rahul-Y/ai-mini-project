@@ -4,11 +4,47 @@
 
 This project uses a **real-valued genetic algorithm (GA)** to evolve the weights and biases of a **feedforward neural network**. The network controls a virtual creature’s muscles. The genetic algorithm searches for controllers that make the creature run farther, jump higher, or survive longer in a physics simulation. Evolving a neural network this way is called **neuroevolution**.
 
+## The idea in plain language
+
+Imagine giving the same toy creature several different sets of movement instructions and seeing which set makes it travel farthest. Each controller can sense things like whether a foot is on the ground and how fast the creature is moving. It also gets a steady beat to work with. Based on those signals, it tells each muscle how short or long to try to become.
+
+One controller might pull a muscle tighter when the front foot lands. Another might wait until the foot lifts. The simulator tries both and gives higher scores to the movement that works better for the chosen task. The genetic algorithm makes the next generation of controllers by mixing and slightly changing the numbers from selected controllers. Every candidate uses the same body within a run.
+
+## What goes into the neural network
+
+The simulator reads these values before each physics step and passes them to the controller in this order.
+
+| Input | Number of values | Meaning |
+| --- | ---: | --- |
+| Bone angle | One per bone | The direction from the bone’s first endpoint to its second, measured relative to horizontal and divided by π. `0` means pointing right, `0.5` means pointing up, and `−0.5` means pointing down. |
+| Current muscle length relative to rest | One per muscle | The distance between attachment bodies divided by the muscle’s rest length, minus `1` and clamped to `[-1, 1]`. A value of `−0.2` means the muscle is 20% shorter than its rest length. |
+| Ground contact | One per node | `1` when the node is flagged as touching the ground and `0` otherwise. |
+| Body velocity | Two | The horizontal and vertical velocities averaged across the creature’s nodes. Each value is multiplied by `0.8` and clamped to `[-1, 1]`. |
+| Timing signals | Four | A sine and cosine pair at 2 Hz and another pair at 1.25 Hz. The controller can use these signals to time movements even while the body is stationary. |
+
+The total is `bones + muscles + nodes + 6`. The default Tipper has one bone, one muscle, and three nodes, giving it **11 inputs**. With the default eight hidden neurons and one output per muscle, Tipper’s network has an **11 → 8 → 1** shape.
+
 ## What the algorithm evolves
 
-Each candidate controller is encoded as a **genome**, a flat `Float32Array` of neural network weights and biases. For a network with `I` inputs, `H` hidden neurons, and `O` outputs, the genome has `I × H + H + H × O + O` values. The selected creature’s body and the network architecture are fixed for a run.
+Each candidate controller is encoded as a **genome**, a flat `Float32Array` of weights and biases. A weight controls how much one signal contributes to a neuron’s calculation. A bias adds a constant to that calculation before the neuron applies `tanh`.
 
-At each simulation step, the controller receives bone angles, muscle lengths relative to rest, ground contacts, body velocity, and periodic sine and cosine inputs. The periodic inputs give the controller a rhythm it can use to coordinate movement. The network applies `tanh` in its single hidden layer and output layer. Each output is mapped to a target length for one muscle. The controller’s weights stay fixed during the episode, and the genetic algorithm produces new controllers between generations.
+| Genome entries | What they influence | Count for default Tipper |
+| --- | --- | ---: |
+| Input-to-hidden weights | How each hidden neuron combines readings such as foot contact, bone angle, and timing. | `11 × 8 = 88` |
+| Hidden biases | How each hidden neuron responds to the same combination of inputs. | `8` |
+| Hidden-to-output weights | How strongly each hidden neuron contributes to a particular muscle command. | `8 × 1 = 8` |
+| Output biases | How much each muscle command shifts toward a shorter or longer target for the same hidden activations. | `1` |
+| **Total** | For `I` inputs, `H` hidden neurons, and `O` outputs, the genome has `I × H + H + H × O + O` values. | **105** |
+
+For example, a weight of `+0.4` on Tipper’s front ground-contact input adds `0.4` to a hidden neuron’s calculation when the front node touches down. An offspring with a weight of `−0.2` subtracts `0.2` at touchdown. The rest of the network determines how that change affects the muscle. Both controllers receive `0` from that sensor while the front node is off the ground.
+
+The weights and biases stay fixed during each episode. Between generations, crossover can mix any of the four groups of values, and mutation can change any of them. The body design, muscle attachments, rest lengths, length limits, and joint settings stay fixed for the run, as do the network architecture and oscillator frequencies.
+
+## What the muscle commands do
+
+The network applies `tanh` in its hidden and output layers. Each output is then mapped to a target length between the corresponding muscle’s minimum and maximum. Tipper’s muscle can be commanded to target between **40% and 180% of its rest length**. An output near `−1` requests a target near 40%, `0` requests 110% (the midpoint of the range), and an output near `+1` requests a target near 180%.
+
+The physics engine moves the joint toward that target. At the next step, the controller receives the actual distance between the attachment points as part of its sensor readings. This lets the same controller adjust its next command as the creature moves and reacts to the ground.
 
 ## How one generation works
 

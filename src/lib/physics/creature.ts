@@ -1,12 +1,14 @@
-import { DistanceJoint, Circle } from "planck";
-import type { Morphology, NodeDef } from "@/types";
+import { DistanceJoint, Circle, RevoluteJoint } from "planck";
+import type { Body } from "planck";
+import type { BoneDef, Morphology, MuscleAnchor, NodeDef } from "@/types";
+import { midpoint } from "../sim/anchors";
 import type { PhysBone, PhysCreature, PhysMuscle, PhysNode, SimWorld } from "./types";
 
 /**
  * Build a physical creature from a morphology (pure JSON).
  *
- * - Every node becomes a small dynamic circle body.
- * - Bones become stiff distance joints (near-rigid).
+ * - Every node becomes a small dynamic circle body with locked rotation.
+ * - Bones use stiff distance joints or pinned rigid bars for midpoint anchors.
  * - Muscles become soft distance joints whose natural length is driven each
  *   step by the neural network (via `DistanceJoint.setLength`).
  *
@@ -22,9 +24,22 @@ export function buildCreature(world: SimWorld, morph: Morphology): PhysCreature 
   const dy = world.terrain.groundY - lowestBottom + gap;
 
   const nodes: PhysNode[] = morph.nodes.map((nd, i) => createNode(world, nd, i, dy));
-  const bones: PhysBone[] = morph.bones.map((b) => createBone(world, nodes, b.a, b.b));
+  const anchoredBones = new Set<number>();
+  for (const { a, b } of morph.muscles) {
+    if (typeof a !== "number") anchoredBones.add(a.bone);
+    if (typeof b !== "number") anchoredBones.add(b.bone);
+  }
+  const bones = morph.bones.map((bone, i) => createBone(world, nodes, bone, anchoredBones.has(i)));
+
+  function anchorBody(anchor: MuscleAnchor): Body {
+    if (typeof anchor === "number") return nodes[anchor].body;
+    const body = bones[anchor.bone].anchorBody;
+    if (!body) throw new Error("Missing muscle attachment on bone");
+    return body;
+  }
+
   const muscles: PhysMuscle[] = morph.muscles.map((m) =>
-    createMuscle(world, nodes, m.a, m.b, m.minScale ?? 0.5, m.maxScale ?? 1.3)
+    createMuscle(world, anchorBody(m.a), anchorBody(m.b), m.minScale ?? 0.5, m.maxScale ?? 1.3)
   );
   return { morph, nodes, bones, muscles, grounded: world.tracker.grounded };
 }
@@ -37,7 +52,7 @@ function createNode(world: SimWorld, nd: NodeDef, index: number, dy: number): Ph
     position: { x: nd.x, y: nd.y + dy },
     userData: { objectTag: "creature", node: physNode },
     linearDamping: 0,
-    angularDamping: 0.1,
+    fixedRotation: true,
     // NOTE: continuous physics (bullet) is disabled — with a small fixed
     // timestep it is unnecessary and its Time-Of-Impact solver is fragile.
     bullet: false,
@@ -53,15 +68,29 @@ function createNode(world: SimWorld, nd: NodeDef, index: number, dy: number): Ph
   return physNode;
 }
 
-/** Rigid bone: a high-frequency, critically damped distance joint. */
-function createBone(world: SimWorld, nodes: PhysNode[], ai: number, bi: number): PhysBone {
-  const a = nodes[ai];
-  const b = nodes[bi];
-  const restLength = distance(a.body, b.body);
-  const joint = world.world.createJoint(
+function createBone(world: SimWorld, nodes: PhysNode[], bone: BoneDef, supportsMuscle: boolean): PhysBone {
+  const a = nodes[bone.a].body;
+  const b = nodes[bone.b].body;
+  const restLength = distance(a, b);
+  if (supportsMuscle) {
+    const start = a.getPosition();
+    const end = b.getPosition();
+    const bar = world.world.createDynamicBody({
+      position: midpoint(start, end),
+      angle: Math.atan2(end.y - start.y, end.x - start.x),
+    });
+    // A collisionless bar transmits muscle forces at its center to both pins.
+    const mass = (a.getMass() + b.getMass()) * 0.1;
+    bar.setMassData({ mass, center: { x: 0, y: 0 }, I: mass * restLength ** 2 / 12 });
+    world.world.createJoint(new RevoluteJoint({}, bar, a, start));
+    world.world.createJoint(new RevoluteJoint({}, bar, b, end));
+    return { ...bone, anchorBody: bar };
+  }
+
+  world.world.createJoint(
     new DistanceJoint({
-      bodyA: a.body,
-      bodyB: b.body,
+      bodyA: a,
+      bodyB: b,
       localAnchorA: { x: 0, y: 0 },
       localAnchorB: { x: 0, y: 0 },
       length: restLength,
@@ -69,35 +98,31 @@ function createBone(world: SimWorld, nodes: PhysNode[], ai: number, bi: number):
       dampingRatio: 1,
       collideConnected: false,
     })
-  ) as PhysBone["joint"];
-  return { joint, a: ai, b: bi, restLength };
+  );
+  return bone;
 }
 
 /** Muscle: a softer distance joint whose target length changes each step. */
 function createMuscle(
   world: SimWorld,
-  nodes: PhysNode[],
-  ai: number,
-  bi: number,
+  a: Body,
+  b: Body,
   minScale: number,
   maxScale: number
 ): PhysMuscle {
-  const a = nodes[ai];
-  const b = nodes[bi];
-  const restLength = distance(a.body, b.body);
-  const joint = world.world.createJoint(
-    new DistanceJoint({
-      bodyA: a.body,
-      bodyB: b.body,
-      localAnchorA: { x: 0, y: 0 },
-      localAnchorB: { x: 0, y: 0 },
-      length: restLength,
-      frequencyHz: 5,
-      dampingRatio: 0.5,
-      collideConnected: false,
-    })
-  ) as PhysMuscle["joint"];
-  return { joint, a: ai, b: bi, restLength, min: restLength * minScale, max: restLength * maxScale };
+  const restLength = distance(a, b);
+  const joint = new DistanceJoint({
+    bodyA: a,
+    bodyB: b,
+    localAnchorA: { x: 0, y: 0 },
+    localAnchorB: { x: 0, y: 0 },
+    length: restLength,
+    frequencyHz: 5,
+    dampingRatio: 0.5,
+    collideConnected: false,
+  });
+  world.world.createJoint(joint);
+  return { joint, restLength, min: restLength * minScale, max: restLength * maxScale };
 }
 
 function distance(a: { getPosition(): { x: number; y: number } }, b: { getPosition(): { x: number; y: number } }): number {

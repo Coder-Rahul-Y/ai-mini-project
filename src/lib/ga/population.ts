@@ -26,6 +26,18 @@ export function initPopulation(popSize: number, spec: NetworkSpec, seed: number)
   return pop;
 }
 
+export function summarizeFitness(fitness: number[]): Omit<FitnessStats, "generation"> {
+  let best = -Infinity;
+  let worst = Infinity;
+  let sum = 0;
+  for (const score of fitness) {
+    best = Math.max(best, score);
+    worst = Math.min(worst, score);
+    sum += score;
+  }
+  return { best, avg: sum / fitness.length, worst };
+}
+
 /** Produce the next generation plus per-generation stats. */
 export function evolveGeneration(
   evaled: EvaledPopulation,
@@ -38,28 +50,17 @@ export function evolveGeneration(
   // Indices sorted by fitness, descending.
   const order = population.map((_, i) => i).sort((a, b) => fitness[b] - fitness[a]);
 
-  const best = fitness[order[0]];
-  const worst = fitness[order[n - 1]];
-  const avg = fitness.reduce((s, f) => s + f, 0) / n;
-
-  const stats: FitnessStats = {
-    generation: 0, // filled in by the caller
-    best,
-    avg,
-    worst,
-  };
-
   const nextPopulation: Genome[] = [];
 
   // Elites unchanged.
-  const eliteCount = Math.min(config.eliteCount, n);
+  const eliteCount = Math.min(config.eliteCount, n, config.populationSize);
   for (let i = 0; i < eliteCount; i++) {
     nextPopulation.push(cloneGenome(population[order[i]]));
   }
 
   // Fill the rest via tournament + crossover + mutation.
   const fitFor = (idx: number): number => fitness[idx];
-  while (nextPopulation.length < n) {
+  while (nextPopulation.length < config.populationSize) {
     const p1Idx = tournament(rng, n, fitFor, config.tournamentSize);
     const p2Idx = tournament(rng, n, fitFor, config.tournamentSize);
 
@@ -73,5 +74,5 @@ export function evolveGeneration(
     nextPopulation.push(child);
   }
 
-  return { nextPopulation, nextRng: rng, stats };
+  return { nextPopulation, nextRng: rng, stats: { generation: 0, ...summarizeFitness(fitness) } };
 }

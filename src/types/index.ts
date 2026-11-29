@@ -29,13 +29,13 @@ export interface BoneDef {
   b: number;
 }
 
-/**
- * A musculo-skeletal spring between two nodes by index.
- * Its rest length is scaled in [-minScale, maxScale] by the neural net output.
- */
+/** A numerical anchor refers to a node. A bone anchor refers to its midpoint. */
+export type MuscleAnchor = number | { bone: number };
+
+/** A length-controlled spring connecting two anchors. */
 export interface MuscleDef {
-  a: number;
-  b: number;
+  a: MuscleAnchor;
+  b: MuscleAnchor;
   /**
    * Fraction of the base rest length. `minScale=0.5` means the muscle can
    * contract to 50% of its relaxed length, `maxScale=1.2` stretch to 120%.

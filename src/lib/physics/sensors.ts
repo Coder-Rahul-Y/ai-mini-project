@@ -46,8 +46,9 @@ export function readSensors(creature: PhysCreature, out: Float32Array, t: number
 
   // 2. Muscle length ratio: (currentLength / restLength) - 1 → [-1, 1].
   for (const m of creature.muscles) {
-    const a = position(creature, m.a);
-    const b = position(creature, m.b);
+    // Muscle joints connect at the centers of node bodies or midpoint bars.
+    const a = m.joint.getBodyA().getPosition();
+    const b = m.joint.getBodyB().getPosition();
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     out[i++] = clamp(len / m.restLength - 1);
   }

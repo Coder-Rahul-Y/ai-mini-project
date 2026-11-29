@@ -13,8 +13,8 @@ import { useSimStore } from "../store/useSimStore";
 
 export default function FitnessChart() {
   const history = useSimStore((s) => s.history);
-  const data = history.map((h, i) => ({
-    gen: i,
+  const data = history.map((h) => ({
+    gen: h.generation,
     best: Number(h.best.toFixed(3)),
     avg: Number(h.avg.toFixed(3)),
   }));

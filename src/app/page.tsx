@@ -18,12 +18,20 @@ export default function Landing() {
         the browser.
       </p>
 
-      <Link
-        href="/simulator"
-        className="mt-6 inline-block rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-500"
-      >
-        Open the simulator →
-      </Link>
+      <div className="mt-6 flex flex-wrap gap-3">
+        <Link
+          href="/simulator"
+          className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-500"
+        >
+          Open the simulator →
+        </Link>
+        <Link
+          href="/creatures"
+          className="rounded-lg border border-slate-300 bg-white px-5 py-3 font-semibold text-indigo-700 transition hover:bg-indigo-50"
+        >
+          Create a creature
+        </Link>
+      </div>
 
       <section className="mt-12">
         <h2 className="text-xl font-semibold">PEAS description</h2>

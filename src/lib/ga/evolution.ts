@@ -1,12 +1,23 @@
-import type { GAConfig, Genome, Morphology, NetworkSpec, Task, TerrainConfig } from "../../types";
+import type { FitnessStats, GAConfig, Genome, Morphology, NetworkSpec, Task, TerrainConfig } from "../../types";
 import type { EvalRequest, EvalResponse } from "../../workers/evaluator.worker";
-import type { RNG } from "../rng";
+import type { CloneableRNG } from "../rng";
 import { mulberry32 } from "../rng";
 import { genomeSize, genomeToArray } from "../nn/genome";
 import { networkSpec } from "../physics/sensors";
 import { runEpisode } from "../sim/episode";
 import { evaluateFitness } from "./fitness";
-import { initPopulation, evolveGeneration } from "./population";
+import { initPopulation, evolveGeneration, summarizeFitness } from "./population";
+import type { EvaledPopulation } from "./population";
+
+interface ScoredGeneration {
+  evaluated: EvaledPopulation;
+  rng: CloneableRNG;
+  stats: Omit<FitnessStats, "generation">;
+  bestGenome: number[];
+  population: number[][];
+  bestIndex: number;
+  maxSteps: number;
+}
 
 /**
  * Client-side evolution controller.
@@ -26,9 +37,9 @@ export class EvolutionController {
     resolve: (fitness: Float32Array) => void;
     reject: (error: Error) => void;
   }>();
-  private population: Genome[];
+  private lastEvaluated: EvaledPopulation | null = null;
   private spec: NetworkSpec;
-  private rng: RNG;
+  private rng: CloneableRNG;
   private disposed = false;
 
   constructor(private opts: {
@@ -39,7 +50,6 @@ export class EvolutionController {
   }) {
     this.spec = networkSpec(opts.morph, opts.config.hiddenSize);
     this.rng = mulberry32(opts.config.seed);
-    this.population = initPopulation(opts.config.populationSize, this.spec, opts.config.seed);
 
     if (typeof Worker !== "undefined") {
       this.spawnWorkers();
@@ -75,15 +85,14 @@ export class EvolutionController {
   }
 
   /** Evaluate the whole population (workers when possible). */
-  private async evaluatePopulation(config: GAConfig): Promise<number[]> {
+  private async evaluatePopulation(population: Genome[], config: GAConfig): Promise<number[]> {
     if (this.workers.length === 0) {
-      return this.population.map((g) => this.evaluateOne(g, config));
+      return population.map((g) => this.evaluateOne(g, config));
     }
-    return this.evaluateWithWorkers(config);
+    return this.evaluateWithWorkers(population, config);
   }
 
-  private evaluateWithWorkers(config: GAConfig): Promise<number[]> {
-    const pop = this.population;
+  private evaluateWithWorkers(pop: Genome[], config: GAConfig): Promise<number[]> {
     const gs = this.genomeSize;
     const n = this.workers.length;
     const chunk = Math.ceil(pop.length / n);
@@ -126,40 +135,38 @@ export class EvolutionController {
     });
   }
 
-  /** Advance one generation and return its summary + best genome. */
-  async runGeneration(maxSteps = this.opts.config.maxSteps): Promise<{
-    stats: { best: number; avg: number; worst: number };
-    bestGenome: number[];
-    /** The evaluated generation, used by the main thread for live replay. */
-    population: number[][];
-    bestIndex: number;
-    maxSteps: number;
-  }> {
-    const config = { ...this.opts.config, maxSteps };
-    const fitness = await this.evaluatePopulation(config);
+  /** Score the next generation without advancing the lineage until it is displayed. */
+  async previewGeneration(config: GAConfig): Promise<ScoredGeneration> {
+    const rng = this.rng.clone();
+    const population = this.lastEvaluated
+      ? evolveGeneration(this.lastEvaluated, config, rng).nextPopulation
+      : initPopulation(config.populationSize, this.spec, config.seed);
+    const fitness = await this.evaluatePopulation(population, config);
 
-    // Best individual of THIS generation (before evolving).
     let bestIdx = 0;
     for (let i = 1; i < fitness.length; i++) if (fitness[i] > fitness[bestIdx]) bestIdx = i;
-    const bestGenome = genomeToArray(this.population[bestIdx]);
-    const evaluatedPopulation = this.population.map((genome) => genomeToArray(genome));
-
-    const { nextPopulation, nextRng, stats } = evolveGeneration(
-      { population: this.population, fitness },
-      config,
-      this.rng
-    );
-
-    this.population = nextPopulation;
-    this.rng = nextRng;
 
     return {
-      stats: { best: stats.best, avg: stats.avg, worst: stats.worst },
-      bestGenome,
-      population: evaluatedPopulation,
+      evaluated: { population, fitness },
+      rng,
+      stats: summarizeFitness(fitness),
+      bestGenome: genomeToArray(population[bestIdx]),
+      population: population.map(genomeToArray),
       bestIndex: bestIdx,
-      maxSteps,
+      maxSteps: config.maxSteps,
     };
+  }
+
+  commitGeneration(generation: ScoredGeneration): void {
+    this.lastEvaluated = generation.evaluated;
+    this.rng = generation.rng;
+  }
+
+  /** Advance one generation for callers that do not need speculative evaluation. */
+  async runGeneration(maxSteps = this.opts.config.maxSteps): Promise<ScoredGeneration> {
+    const generation = await this.previewGeneration({ ...this.opts.config, maxSteps });
+    this.commitGeneration(generation);
+    return generation;
   }
 
   dispose(): void {

@@ -1,5 +1,5 @@
 import type { Body, DistanceJoint, World } from "planck";
-import type { Morphology, TerrainConfig } from "@/types";
+import type { BoneDef, Morphology, TerrainConfig } from "@/types";
 
 /**
  * Runtime physics objects. These wrap the planck handles so the rest of the
@@ -16,19 +16,14 @@ export interface PhysNode {
 /** Interface for the parts of a node body that the physics layer reads. */
 export type BodyLike = Pick<Body, "getPosition" | "getAngle" | "getLinearVelocity">
 
-/** A rigid bone: a stiff distance joint that holds two nodes a fixed distance apart. */
-export interface PhysBone {
-  joint: DistanceJoint;
-  a: number; // node index
-  b: number;
-  restLength: number;
+export interface PhysBone extends BoneDef {
+  /** Rigid bone body used when a muscle needs a midpoint anchor. */
+  anchorBody?: Body;
 }
 
 /** A muscle: a soft distance joint whose natural length is set each step by the NN. */
 export interface PhysMuscle {
   joint: DistanceJoint;
-  a: number; // node index
-  b: number;
   restLength: number;
   min: number; // absolute length at minimum contraction
   max: number; // absolute length at maximum stretch

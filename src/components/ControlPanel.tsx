@@ -1,9 +1,14 @@
 "use client";
 import { useSimStore } from "../store/useSimStore";
-import type { Task, TerrainKind } from "../types";
+import { MORPHOLOGIES } from "../lib/sim/morphologies";
+import type { Morphology, Task, TerrainKind } from "../types";
 
 interface Props {
   parametersLocked: boolean;
+  canResume: boolean;
+  settingsRequireNewRun: boolean;
+  savedCreatures: Morphology[];
+  onSelectMorphology: (morphology: Morphology) => void;
   onEvolve: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -26,7 +31,11 @@ export default function ControlPanel(props: Props) {
   const generation = useSimStore((s) => s.generation);
   const finishGenerationReplay = useSimStore((s) => s.finishGenerationReplay);
 
-  const { setTask, setTerrain, setMorphology, setFinishGenerationReplay } = useSimStore.getState();
+  const { setTask, setTerrain, setFinishGenerationReplay } = useSimStore.getState();
+  const builtIn = MORPHOLOGIES.some(({ id }) => id === morphology.id);
+  const customCreatures = builtIn
+    ? props.savedCreatures
+    : [morphology, ...props.savedCreatures.filter(({ id }) => id !== morphology.id)];
 
   return (
     <div className="space-y-3">
@@ -46,15 +55,17 @@ export default function ControlPanel(props: Props) {
             Pause
           </button>
         )}
-        {status === "paused" && generation > 0 && (
+        {status === "paused" && props.canResume && (
           <button onClick={props.onResume} className="rounded bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">
             Resume
           </button>
         )}
-        <button onClick={props.onStep} className="rounded bg-slate-200 px-3 py-2 text-sm font-semibold text-slate-700">
+        <button onClick={props.onStep} disabled={props.settingsRequireNewRun}
+          className="rounded bg-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">
           Step
         </button>
-        <button onClick={props.onWatchBest} className="rounded bg-sky-600 px-3 py-2 text-sm font-semibold text-white">
+        <button onClick={props.onWatchBest} disabled={props.settingsRequireNewRun}
+          className="rounded bg-sky-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
           👁 Watch best
         </button>
         <button onClick={props.onWatchRandom} className="rounded bg-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">
@@ -64,6 +75,9 @@ export default function ControlPanel(props: Props) {
           Reset
         </button>
       </div>
+      {props.settingsRequireNewRun && (
+        <p className="text-sm text-slate-600">Start a new run to use the changed seed, task, terrain, or hidden layer size.</p>
+      )}
 
       <button
         type="button"
@@ -101,13 +115,19 @@ export default function ControlPanel(props: Props) {
           <select
             className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
             value={morphology.id}
-            onChange={(e) => setMorphology(e.target.value)}
+            onChange={(e) => {
+              const creature = [...MORPHOLOGIES, ...customCreatures].find(({ id }) => id === e.target.value);
+              if (creature) props.onSelectMorphology(creature);
+            }}
           >
-            {["jamper", "walker", "bug", "snake", "tipper", "crawler"].map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
+            <optgroup label="Built-in creatures">
+              {MORPHOLOGIES.map(({ id, name }) => <option key={id} value={id}>{name.split(" (")[0]}</option>)}
+            </optgroup>
+            {customCreatures.length > 0 && (
+              <optgroup label="Custom creatures">
+                {customCreatures.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              </optgroup>
+            )}
           </select>
         </label>
         <label className="block">
@@ -137,7 +157,8 @@ export default function ControlPanel(props: Props) {
       </fieldset>
 
       <div className="flex gap-2">
-        <button onClick={props.onExport} className="rounded bg-slate-200 px-3 py-1.5 text-sm text-slate-700">
+        <button onClick={props.onExport} disabled={props.settingsRequireNewRun}
+          className="rounded bg-slate-200 px-3 py-1.5 text-sm text-slate-700 disabled:opacity-50">
           Export best
         </button>
         <fieldset disabled={props.parametersLocked} className="disabled:opacity-50">

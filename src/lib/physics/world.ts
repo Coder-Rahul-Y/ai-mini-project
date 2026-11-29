@@ -1,4 +1,5 @@
 import { World, Vec2, Box } from "planck";
+import type { Contact } from "planck";
 import type { TerrainConfig } from "@/types";
 import type { PhysNode, SimWorld, ContactTracker } from "./types";
 
@@ -152,4 +153,26 @@ function wireContactTracker(world: World, tracker: ContactTracker): void {
 
 export function stepWorld(world: World): void {
   world.step(DT, PHYSICS.velocityIterations, PHYSICS.positionIterations);
+}
+
+/** Observe landings during playback without changing the physics or sensor state. */
+export function listenForNodeLandings(world: World, nodes: readonly PhysNode[], onLanding: (speed: number) => void) {
+  const bodies = new Set(nodes.map(({ body }) => body));
+  function onContact(contact: Contact) {
+    const a = contact.getFixtureA().getBody();
+    const b = contact.getFixtureB().getBody();
+    const terrainFirst = a.getUserData() === TERRAIN_TAG;
+    if (!terrainFirst && b.getUserData() !== TERRAIN_TAG) return;
+    const node = terrainFirst ? b : a;
+    if (!bodies.has(node)) return;
+
+    const speed = -node.getLinearVelocity().y;
+    if (speed < 0.15) return;
+    const surfaceNormal = contact.getWorldManifold(null)?.normal;
+    if (surfaceNormal && surfaceNormal.y * (terrainFirst ? 1 : -1) > 0.5) {
+      onLanding(speed);
+    }
+  }
+  world.on("begin-contact", onContact);
+  return () => world.off("begin-contact", onContact);
 }

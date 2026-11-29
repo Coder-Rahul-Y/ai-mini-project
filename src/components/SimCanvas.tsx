@@ -3,13 +3,20 @@ import { useEffect, useRef } from "react";
 import type { MutableRefObject } from "react";
 import type { Morphology, TerrainConfig } from "../types";
 import { buildRects } from "../lib/physics/world";
+import { anchorPosition } from "../lib/sim/anchors";
+
+interface NodePoint {
+  x: number;
+  y: number;
+  radius: number;
+}
 
 /** A single renderable snapshot of the world (in metres). */
 export interface SceneFrame {
-  nodes: Array<{ x: number; y: number; angle: number; radius: number }>;
+  nodes: NodePoint[];
   /** Additional live organisms shown behind the highlighted organism. */
   creatures?: Array<{
-    nodes: Array<{ x: number; y: number; angle: number; radius: number }>;
+    nodes: NodePoint[];
     highlighted?: boolean;
   }>;
   /** Which morphology this frame was captured from (for staleness checks). */
@@ -61,13 +68,6 @@ function drawTrees(ctx: CanvasRenderingContext2D, width: number, groundY: number
   }
 }
 
-interface NodePoint {
-  x: number;
-  y: number;
-  angle: number;
-  radius: number;
-}
-
 /**
  * Positions the nodes of a morphology in their resting pose on the ground
  * surface (same spawn math as the physics builder in creature.ts), so the
@@ -79,7 +79,6 @@ function restingPreview(morph: Morphology, groundY: number): NodePoint[] {
   return morph.nodes.map((n) => ({
     x: n.x,
     y: n.y + dy,
-    angle: 0,
     radius: n.radius ?? 0.12,
   }));
 }
@@ -107,6 +106,7 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
+    const terrainRects = buildRects(terrain);
 
     const draw = (): void => {
       const width = canvas.getBoundingClientRect().width;
@@ -117,7 +117,7 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
       const grad = ctx.createLinearGradient(0, 0, 0, height);
       grad.addColorStop(0, "#cfe8fb");
       grad.addColorStop(0.7, "#eef7ff");
-      grad.addColorStop(1, "#8bcf76");
+      grad.addColorStop(1, "#e2edf1");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
 
@@ -135,23 +135,24 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
 
       drawTrees(ctx, width, originYpx, camX);
 
-      // Terrain.
-      const rects = buildRects(terrain);
+      // Draw the same solids as the physics engine, starting at their top edges.
       ctx.fillStyle = "#5b4636";
-      for (const r of rects) {
-        const x = toX(r.cx - r.hw);
-        const y = toY(r.cy - r.hh);
-        const w = r.hw * 2 * SCALE;
-        const h = r.hh * 2 * SCALE;
-        ctx.fillRect(x, y, w, h);
-      }
-      // Grass line on the ground surface.
       ctx.strokeStyle = "#3f6f2f";
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, toY(terrain.groundY));
-      ctx.lineTo(width, toY(terrain.groundY));
-      ctx.stroke();
+      for (const r of terrainRects) {
+        const left = Math.max(0, toX(r.cx - r.hw));
+        const right = Math.min(width, toX(r.cx + r.hw));
+        if (left >= right) continue;
+        const top = toY(r.cy + r.hh);
+        const h = r.hh * 2 * SCALE;
+        ctx.fillRect(left, top, right - left, h);
+        if (r.cy + r.hh === terrain.groundY) {
+          ctx.beginPath();
+          ctx.moveTo(left, top);
+          ctx.lineTo(right, top);
+          ctx.stroke();
+        }
+      }
 
       if (livePopulation?.length) {
         // Draw ordinary organisms first, then the highlighted one on top.
@@ -194,13 +195,20 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
       c.lineWidth = 3;
       c.setLineDash([5, 3]);
       for (const mu of m.muscles) {
-        const a = pts[mu.a];
-        const d = pts[mu.b];
-        if (!a || !d) continue;
+        const a = anchorPosition(mu.a, pts, m.bones);
+        const d = anchorPosition(mu.b, pts, m.bones);
         c.beginPath();
         c.moveTo(toX(a.x), toY(a.y));
         c.lineTo(toX(d.x), toY(d.y));
         c.stroke();
+        c.fillStyle = "#d33";
+        for (const end of [mu.a, mu.b]) {
+          if (typeof end === "number") continue;
+          const point = anchorPosition(end, pts, m.bones);
+          c.beginPath();
+          c.arc(toX(point.x), toY(point.y), 3, 0, Math.PI * 2);
+          c.fill();
+        }
       }
       c.setLineDash([]);
       // Nodes.
@@ -215,11 +223,6 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
         c.arc(x, y, Math.max(2, r), 0, Math.PI * 2);
         c.fill();
         c.stroke();
-        // small directional mark
-        c.fillStyle = "#5a3b1c";
-        c.beginPath();
-        c.arc(x + Math.cos(node.angle) * r * 0.5, y + Math.sin(node.angle) * r * 0.5, 2, 0, Math.PI * 2);
-        c.fill();
         // ring the first node so node 0 is recognisable
         if (i === 0) {
           c.beginPath();

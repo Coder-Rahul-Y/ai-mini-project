@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import type { MutableRefObject } from "react";
 import type { SceneFrame } from "../../components/SimCanvas";
 import { useSimStore } from "../../store/useSimStore";
@@ -8,13 +9,17 @@ import ControlPanel from "../../components/ControlPanel";
 import GAParamsForm from "../../components/GAParamsForm";
 import FitnessChart from "../../components/FitnessChart";
 import { terrainConfig } from "../../lib/physics/terrain";
-import { DT } from "../../lib/physics/world";
+import { DT, listenForNodeLandings } from "../../lib/physics/world";
 import { EvolutionController } from "../../lib/ga/evolution";
 import { createSession } from "../../lib/sim/episode";
-import { randomGenome } from "../../lib/nn/genome";
+import type { EpisodeSession } from "../../lib/sim/episode";
+import { createImpactSound, preloadImpactSound } from "../../lib/sim/impactSound";
+import { genomeSize, randomGenome } from "../../lib/nn/genome";
 import { networkSpec } from "../../lib/physics/sensors";
 import { mulberry32 } from "../../lib/rng";
-import type { ExportBundle, GAConfig, Task, TerrainKind } from "../../types";
+import { CREATURE_STORAGE_KEY, isSavedCreature, readSavedCreatures } from "../../lib/sim/customCreatures";
+import { MORPHOLOGIES } from "../../lib/sim/morphologies";
+import type { ExportBundle, GAConfig, Morphology, Task, TerrainKind } from "../../types";
 
 // Canvas must not run during server rendering.
 const SimCanvas = dynamic(
@@ -29,7 +34,6 @@ function frameFromSession(session: ReturnType<typeof createSession>): SceneFrame
     nodes: session.creature.nodes.map((n) => ({
       x: n.body.getPosition().x,
       y: n.body.getPosition().y,
-      angle: n.body.getAngle(),
       radius: n.radius,
     })),
   };
@@ -63,24 +67,31 @@ function waitForReplayOrSkip(done: Promise<void>): Promise<void> {
   });
 }
 
+function evolutionKey({ config, morphology, terrainKind, task }: ReturnType<typeof useSimStore.getState>): string {
+  return JSON.stringify([config.seed, config.hiddenSize, morphology.id, terrainKind, task]);
+}
+
 export default function SimulatorPage() {
   const frameRef = useRef<SceneFrame | null>(null);
   const controllerRef = useRef<EvolutionController | null>(null);
   const controllerKeyRef = useRef("");
   const pendingGenerationRef = useRef<{
     controller: EvolutionController;
-    result: ReturnType<EvolutionController["runGeneration"]>;
+    config: GAConfig;
+    result: ReturnType<EvolutionController["previewGeneration"]>;
     evaluating: boolean;
   } | null>(null);
   const replayRef = useRef<{ done: Promise<void>; cancel: () => void } | null>(null);
+  const impactSoundRef = useRef<{ context: AudioContext; play: (speed: number) => void } | null>(null);
   const runToken = useRef(0);
   const [evaluating, setEvaluating] = useState(false);
   const [replaying, setReplaying] = useState(false);
+  const [savedCreatures, setSavedCreatures] = useState<Morphology[]>([]);
 
   // ---- lifecycle helpers ------------------------------------------------
   function ensureController(): EvolutionController {
     const st = useSimStore.getState();
-    const key = JSON.stringify([st.config, st.morphology.id, st.terrainKind, st.task]);
+    const key = evolutionKey(st);
     if (!controllerRef.current || controllerKeyRef.current !== key) {
       controllerRef.current?.dispose();
       if (st.generation > 0) st.clearProgress();
@@ -95,7 +106,7 @@ export default function SimulatorPage() {
     return controllerRef.current;
   }
 
-  function recordGeneration(res: Awaited<ReturnType<EvolutionController["runGeneration"]>>) {
+  function recordGeneration(res: Awaited<ReturnType<EvolutionController["previewGeneration"]>>) {
     const st = useSimStore.getState();
     const gen = st.generation + 1;
     st.pushStats({ generation: gen, ...res.stats });
@@ -107,9 +118,9 @@ export default function SimulatorPage() {
   // ---- evolution ---------------------------------------------------------
   async function advanceGeneration(token: number) {
     const controller = ensureController();
-    if (pendingGenerationRef.current?.controller !== controller) {
-      const { maxSteps } = useSimStore.getState().config;
-      const pending = { controller, result: controller.runGeneration(maxSteps), evaluating: true };
+    const { config } = useSimStore.getState();
+    if (pendingGenerationRef.current?.controller !== controller || pendingGenerationRef.current.config !== config) {
+      const pending = { controller, config, result: controller.previewGeneration(config), evaluating: true };
       pending.result = pending.result.finally(() => {
         pending.evaluating = false;
         if (pendingGenerationRef.current === pending) setEvaluating(false);
@@ -131,6 +142,7 @@ export default function SimulatorPage() {
     if (token !== runToken.current) return;
 
     pendingGenerationRef.current = null;
+    controller.commitGeneration(result);
     recordGeneration(result);
   }
 
@@ -163,11 +175,19 @@ export default function SimulatorPage() {
   }
 
   function onEvolve() {
+    unlockImpactSound();
     onReset();
     evolveLoop();
   }
 
+  function selectMorphology(creature: Morphology) {
+    onReset();
+    useSimStore.getState().setMorphology(creature);
+  }
+
   function onResume() {
+    if (!controllerRef.current || controllerKeyRef.current !== evolutionKey(useSimStore.getState())) return;
+    unlockImpactSound();
     evolveLoop();
   }
 
@@ -177,22 +197,45 @@ export default function SimulatorPage() {
   }
 
   async function onStep() {
+    if (controllerRef.current && controllerKeyRef.current !== evolutionKey(useSimStore.getState())) return;
+    unlockImpactSound();
     onPause();
     await advanceGeneration(runToken.current);
   }
 
   // ---- watch mode ----------------------------------------------------------
+  function unlockImpactSound() {
+    if (!window.AudioContext) return;
+    if (!impactSoundRef.current) {
+      try {
+        const context = new window.AudioContext();
+        impactSoundRef.current = { context, play: createImpactSound(context) };
+      } catch {
+        return;
+      }
+    }
+    const { context } = impactSoundRef.current;
+    if (context.state !== "running") void context.resume().catch(() => {});
+  }
+
   function stopWatch() {
     replayRef.current?.cancel();
   }
 
-  function replay(step: () => boolean, captureFrame: () => SceneFrame) {
+  function replay(step: () => boolean, captureFrame: () => SceneFrame, audibleSession?: EpisodeSession) {
     stopWatch();
+    let landingSpeed = 0;
+    const removeLandingListener = audibleSession && listenForNodeLandings(
+      audibleSession.world.world,
+      audibleSession.creature.nodes,
+      (speed) => { landingSpeed = Math.max(landingSpeed, speed); }
+    );
     let raf = 0;
     let finish: () => void = () => {};
     const done = new Promise<void>((resolve) => {
       finish = () => {
         cancelAnimationFrame(raf);
+        removeLandingListener?.();
         replayRef.current = null;
         setReplaying(false);
         resolve();
@@ -212,6 +255,10 @@ export default function SimulatorPage() {
           finished = step();
         }
         frameRef.current = captureFrame();
+        if (landingSpeed > 0) {
+          impactSoundRef.current?.play(landingSpeed);
+          landingSpeed = 0;
+        }
       }
       // Leave the final snapshot on the canvas for a frame before advancing.
       raf = requestAnimationFrame(finished ? finish : tick);
@@ -236,23 +283,25 @@ export default function SimulatorPage() {
         if (!session.finished && !session.step()) finished = false;
       }
       return finished;
-    }, () => frameFromPopulation(sessions, bestIndex));
+    }, () => frameFromPopulation(sessions, bestIndex), sessions[bestIndex]);
   }
 
   function watchGenome(genome: Float32Array, maxSteps?: number) {
     const st = useSimStore.getState();
     const config = { ...st.config, maxSteps: maxSteps ?? st.config.maxSteps };
     const session = createSession(st.morphology, terrainConfig(st.terrainKind), genome, config);
-    replay(() => session.step(), () => frameFromSession(session));
+    replay(() => session.step(), () => frameFromSession(session), session);
   }
 
   function onWatchBest() {
     const st = useSimStore.getState();
     if (!st.bestGenome) return;
+    unlockImpactSound();
     watchGenome(new Float32Array(st.bestGenome), st.bestMaxSteps ?? undefined);
   }
 
   function onWatchRandom() {
+    unlockImpactSound();
     const st = useSimStore.getState();
     const spec = networkSpec(st.morphology, st.config.hiddenSize);
     const genome = randomGenome(spec, mulberry32((Math.random() * 1e9) | 0));
@@ -288,6 +337,7 @@ export default function SimulatorPage() {
   }
 
   function onImport(file: File) {
+    unlockImpactSound();
     const token = runToken.current;
     const reader = new FileReader();
     reader.onload = () => {
@@ -295,9 +345,17 @@ export default function SimulatorPage() {
       if (token !== runToken.current || st.status === "running" || replayRef.current || pendingGenerationRef.current?.evaluating) return;
       try {
         const b = JSON.parse(String(reader.result)) as ExportBundle;
-        if (!b?.morphology?.id || !Array.isArray(b.genome)) throw new Error("Invalid genome export");
+        const exportedMorphology = b?.morphology;
+        const creature = MORPHOLOGIES.find(({ id }) => id === exportedMorphology?.id) ??
+          (isSavedCreature(exportedMorphology) ? exportedMorphology : null);
+        const hiddenSize = b?.config?.hiddenSize ?? st.config.hiddenSize;
+        if (!creature || !Number.isInteger(hiddenSize) || hiddenSize < 1 || hiddenSize > 40 ||
+          !Array.isArray(b.genome) || b.genome.length !== genomeSize(networkSpec(creature, hiddenSize)) ||
+          !b.genome.every((weight) => typeof weight === "number" && Number.isFinite(Math.fround(weight)))) {
+          throw new Error("Invalid genome export");
+        }
         onReset();
-        st.setMorphology(b.morphology.id);
+        st.setMorphology(creature);
         st.setTerrain(b.terrain as TerrainKind);
         st.setTask(b.task as Task);
         st.setConfig((b.config ?? { seed: b.seed }) as Partial<GAConfig>);
@@ -306,7 +364,7 @@ export default function SimulatorPage() {
         onPause();
         watchGenome(new Float32Array(b.genome));
       } catch {
-        alert("Could not parse that JSON file.");
+        alert("Could not import that creature and genome.");
       }
     };
     reader.readAsText(file);
@@ -314,6 +372,8 @@ export default function SimulatorPage() {
 
   // ---- store-driven reactive values ------------------------------------
   const status = useSimStore((s) => s.status);
+  const currentEvolutionKey = useSimStore(evolutionKey);
+  const settingsRequireNewRun = !!controllerRef.current && controllerKeyRef.current !== currentEvolutionKey;
   const parametersLocked = status === "running" || evaluating || replaying;
   const generation = useSimStore((s) => s.generation);
   const bestFitness = useSimStore((s) => s.bestFitness);
@@ -322,8 +382,29 @@ export default function SimulatorPage() {
 
   const terrain = terrainConfig(terrainKind);
 
+  useEffect(() => {
+    void preloadImpactSound();
+    const creatures = readSavedCreatures();
+    setSavedCreatures(creatures);
+    const id = new URLSearchParams(window.location.search).get("creature");
+    const requested = creatures.find((creature) => creature.id === id);
+    if (requested && JSON.stringify(requested) !== JSON.stringify(useSimStore.getState().morphology)) {
+      selectMorphology(requested);
+    }
+
+    function sync(event: StorageEvent) {
+      if (event.key === CREATURE_STORAGE_KEY || event.key === null) setSavedCreatures(readSavedCreatures());
+    }
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+
   useEffect(() => () => {
     stopSimulation();
+    if (impactSoundRef.current) {
+      void impactSoundRef.current.context.close().catch(() => {});
+      impactSoundRef.current = null;
+    }
     const st = useSimStore.getState();
     if (st.status === "running") st.setStatus("paused");
   }, []);
@@ -339,7 +420,10 @@ export default function SimulatorPage() {
             {bestFitness > 0 && <> · Best fitness <span className="font-medium">{bestFitness.toFixed(3)}</span></>}
           </p>
         </div>
-        <a href="/" className="text-sm text-indigo-600 hover:underline">← Landing</a>
+        <nav className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-sm text-indigo-600" aria-label="Simulator navigation">
+          <Link href="/" className="hover:underline">← Landing</Link>
+          <Link href="/creatures" className="font-semibold hover:underline">Creature editor</Link>
+        </nav>
       </header>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -355,6 +439,10 @@ export default function SimulatorPage() {
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <ControlPanel
               parametersLocked={parametersLocked}
+              canResume={!!controllerRef.current && !settingsRequireNewRun}
+              settingsRequireNewRun={settingsRequireNewRun}
+              savedCreatures={savedCreatures}
+              onSelectMorphology={selectMorphology}
               onEvolve={onEvolve}
               onPause={onPause}
               onResume={onResume}

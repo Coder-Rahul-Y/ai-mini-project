@@ -1,5 +1,8 @@
 import type { TerrainConfig, TerrainKind } from "@/types";
 
+// The longest selectable episode stops after roughly 800 m of forward travel.
+const RUNWAY_END = 1_000;
+
 /**
  * Named terrain presets so the UI can offer a dropdown and experiments can
  * compare behaviour on each. All share the same ground height and spawn point
@@ -10,13 +13,13 @@ export const TERRAIN_PRESETS: Record<TerrainKind, TerrainConfig> = {
     kind: "flat",
     groundY: 0,
     padLeft: 6,
-    padRight: 40,
+    padRight: RUNWAY_END,
   },
   obstacles: {
     kind: "obstacles",
     groundY: 0,
     padLeft: 6,
-    padRight: 40,
+    padRight: RUNWAY_END,
     obstacles: [
       { x: 6, w: 0.8, h: 0.5 },
       { x: 10, w: 1.0, h: 0.7 },
@@ -29,7 +32,7 @@ export const TERRAIN_PRESETS: Record<TerrainKind, TerrainConfig> = {
     kind: "holes",
     groundY: 0,
     padLeft: 6,
-    padRight: 40,
+    padRight: RUNWAY_END,
     holes: [
       { x: 8, w: 1.4 },
       { x: 14, w: 2.0 },
@@ -41,7 +44,7 @@ export const TERRAIN_PRESETS: Record<TerrainKind, TerrainConfig> = {
     kind: "stairs",
     groundY: 0,
     padLeft: 6,
-    padRight: 40,
+    padRight: RUNWAY_END,
     stairs: { stepW: 2.5, stepH: 0.5, count: 6 },
   },
 };

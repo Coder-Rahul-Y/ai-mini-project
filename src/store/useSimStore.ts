@@ -41,7 +41,7 @@ interface SimState {
   setFinishGenerationReplay: (enabled: boolean) => void;
   setTask: (t: Task) => void;
   setTerrain: (t: TerrainKind) => void;
-  setMorphology: (id: string) => void;
+  setMorphology: (morphology: Morphology) => void;
   setConfig: (patch: Partial<GAConfig>) => void;
   clearProgress: () => void;
 }
@@ -72,7 +72,7 @@ export const useSimStore = create<SimState>((set) => ({
   setFinishGenerationReplay: (finishGenerationReplay) => set({ finishGenerationReplay }),
   setTask: (task) => set({ task }),
   setTerrain: (terrainKind) => set({ terrainKind }),
-  setMorphology: (id) => set({ morphology: getMorphology(id) }),
+  setMorphology: (morphology) => set({ morphology }),
   setConfig: (patch) => set((st) => ({ config: { ...st.config, ...patch } })),
   clearProgress: () =>
     set({
