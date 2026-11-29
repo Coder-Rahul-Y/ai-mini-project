@@ -2,13 +2,14 @@
 
 import { useRef } from "react";
 import type { PointerEvent } from "react";
-import type { Morphology, MuscleAnchor, NodeDef } from "../types";
+import type { FallMarkers, Morphology, MuscleAnchor, NodeDef } from "../types";
 import { anchorPosition, sameAnchor, sameConnection } from "../lib/sim/anchors";
 import {
   MAX_CREATURE_LINKS,
   MAX_CREATURE_NODES,
   MIN_MUSCLE_LENGTH,
   MIN_NODE_SPACING,
+  getUpperBodyNodes,
   removeCreaturePart,
 } from "../lib/sim/customCreatures";
 
@@ -26,15 +27,17 @@ interface Props {
   creature: Morphology;
   tool: DrawingTool;
   selected: MuscleAnchor | null;
+  fallPreview: FallMarkers | null;
   onSelect: (anchor: MuscleAnchor | null) => void;
   onChange: (creature: Morphology) => void;
   onError: (message: string) => void;
 }
 
-export default function CreatureDrawing({ creature, tool, selected, onSelect, onChange, onError }: Props) {
+export default function CreatureDrawing({ creature, tool, selected, fallPreview, onSelect, onChange, onError }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<{ index: number; pointerId: number } | null>(null);
-  const { nodes, bones, muscles } = creature;
+  const { nodes, bones, muscles, fallMarkers } = creature;
+  const markedNodes = getUpperBodyNodes(fallMarkers);
 
   function pointAt(event: PointerEvent): NodeDef | null {
     const matrix = svgRef.current?.getScreenCTM();
@@ -129,13 +132,15 @@ export default function CreatureDrawing({ creature, tool, selected, onSelect, on
       {(["bones", "muscles"] as const).map((key) => creature[key].map(({ a, b }, index) => {
         const start = anchorPosition(a, nodes, bones);
         const end = anchorPosition(b, nodes, bones);
+        const preview = key === "bones" && fallPreview?.torsoBone === index;
+        const marked = key === "bones" && fallMarkers?.torsoBone === index;
         const position = { x1: toX(start.x), y1: toY(start.y), x2: toX(end.x), y2: toY(end.y) };
         return (
           <g key={`${key}-${index}`}>
             <line
               {...position}
-              stroke={key === "bones" ? "#cbd5e1" : "#fb7185"}
-              strokeWidth={key === "bones" ? 5 : 4}
+              stroke={preview ? "#ef4444" : marked ? "#38bdf8" : key === "bones" ? "#cbd5e1" : "#fb7185"}
+              strokeWidth={preview ? 8 : key === "bones" ? 5 : 4}
               strokeDasharray={key === "muscles" ? "8 6" : undefined}
               strokeLinecap="round"
               pointerEvents="none"
@@ -158,7 +163,7 @@ export default function CreatureDrawing({ creature, tool, selected, onSelect, on
           key={index}
           role="button"
           tabIndex={0}
-          aria-label={`Node ${index + 1}`}
+          aria-label={`Node ${index + 1}${markedNodes.includes(index) ? ", upper-body fall marker" : ""}`}
           aria-pressed={selected === index}
           className="cursor-pointer focus:outline-none focus-visible:[&>circle]:stroke-white"
           onPointerDown={(event) => {
@@ -176,6 +181,12 @@ export default function CreatureDrawing({ creature, tool, selected, onSelect, on
             activateAnchor(index);
           }}
         >
+          {(markedNodes.includes(index) || fallPreview?.upperNodes?.includes(index)) && (
+            <circle cx={toX(node.x)} cy={toY(node.y)} r={(node.radius ?? 0.12) * SCALE + 5}
+              fill="none" stroke={fallPreview?.upperNodes?.includes(index) ? "#ef4444" : "#38bdf8"}
+              strokeWidth={fallPreview?.upperNodes?.includes(index) ? 4 : 2} pointerEvents="none"
+            />
+          )}
           <circle cx={toX(node.x)} cy={toY(node.y)} r={(node.radius ?? 0.12) * SCALE}
             fill={selected === index ? "#fef3c7" : "#fbbf24"}
             stroke={selected === index ? "#38bdf8" : "#f59e0b"} strokeWidth={selected === index ? 4 : 2}

@@ -44,6 +44,13 @@ export interface MuscleDef {
   maxScale?: number;
 }
 
+export interface FallMarkers {
+  torsoBone?: number;
+  upperNodes?: number[];
+  /** Single-node marker used by older saved creatures and exports. */
+  upperNode?: number;
+}
+
 /** A complete creature body plan (pure data — no physics). */
 export interface Morphology {
   id: string;
@@ -51,6 +58,8 @@ export interface Morphology {
   nodes: NodeDef[];
   bones: BoneDef[];
   muscles: MuscleDef[];
+  /** Optional parts used to detect a fall when scoring Run episodes. */
+  fallMarkers?: FallMarkers;
 }
 
 /* ---------------------------------- Terrain ---------------------------------- */

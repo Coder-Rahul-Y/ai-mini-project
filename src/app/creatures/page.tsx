@@ -4,14 +4,16 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import CreatureDrawing from "../../components/CreatureDrawing";
 import type { DrawingTool } from "../../components/CreatureDrawing";
+import FallMarkerMenu from "../../components/FallMarkerMenu";
 import {
   CREATURE_STORAGE_KEY,
+  getUpperBodyNodes,
   readSavedCreatures,
   validateCreature,
   writeSavedCreatures,
 } from "../../lib/sim/customCreatures";
 import { DEFAULT_MORPHOLOGY_ID, getMorphology } from "../../lib/sim/morphologies";
-import type { Morphology, MuscleAnchor } from "../../types";
+import type { FallMarkers, Morphology, MuscleAnchor } from "../../types";
 
 const TOOLS: { id: DrawingTool; label: string; help: string }[] = [
   { id: "node", label: "Add node", help: "Tap the grid to place a body node." },
@@ -28,9 +30,12 @@ export default function CreatureEditorPage() {
   const [saved, setSaved] = useState<Morphology[]>([]);
   const [tool, setTool] = useState<DrawingTool>("node");
   const [selected, setSelected] = useState<MuscleAnchor | null>(null);
+  const [fallPreview, setFallPreview] = useState<FallMarkers | null>(null);
   const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null);
   const selectedNodeIndex = typeof selected === "number" ? selected : null;
   const selectedNode = selectedNodeIndex === null ? null : draft.nodes[selectedNodeIndex];
+  const torsoBone = draft.fallMarkers?.torsoBone;
+  const upperNodes = getUpperBodyNodes(draft.fallMarkers);
 
   useEffect(() => {
     setSaved(readSavedCreatures());
@@ -46,9 +51,17 @@ export default function CreatureEditorPage() {
     setNotice(null);
   }
 
+  function changeFallMarkers(torsoBone: number | undefined, upperNodes: number[]) {
+    changeDraft({
+      ...draft,
+      fallMarkers: torsoBone === undefined && upperNodes.length === 0 ? undefined : { torsoBone, upperNodes },
+    });
+  }
+
   function openDraft(creature: Morphology) {
     changeDraft(creature);
     setSelected(null);
+    setFallPreview(null);
     setTool(creature.nodes.length ? "move" : "node");
   }
 
@@ -123,7 +136,7 @@ export default function CreatureEditorPage() {
               </button>
             ))}
           </div>
-          <CreatureDrawing creature={draft} tool={tool} selected={selected}
+          <CreatureDrawing creature={draft} tool={tool} selected={selected} fallPreview={fallPreview}
             onSelect={setSelected} onChange={changeDraft} onError={showError} />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
             <p className="text-slate-600">
@@ -168,6 +181,25 @@ export default function CreatureEditorPage() {
                     />
                   </label>
                 ))}
+              </fieldset>
+            )}
+
+            {draft.nodes.length > 0 && (
+              <fieldset className="space-y-2 rounded-lg bg-slate-50 p-3" aria-describedby="fall-marker-help">
+                <legend className="px-1 text-sm font-semibold text-slate-700">Fall detection in Run mode</legend>
+                <p id="fall-marker-help" className="text-sm text-slate-600">
+                  Optional. Mark a torso bone that starts more vertical than horizontal and any upper-body nodes that should stay off the terrain.
+                </p>
+                <FallMarkerMenu label="Torso bone" selected={torsoBone === undefined ? [] : [torsoBone]}
+                  options={draft.bones.map(({ a, b }, index) => `Bone ${index + 1} (nodes ${a + 1} and ${b + 1})`)}
+                  onChange={([index]) => changeFallMarkers(index, upperNodes)}
+                  onPreview={([index]) => setFallPreview({ torsoBone: index })}
+                />
+                <FallMarkerMenu label="Upper-body nodes" selected={upperNodes} multiple
+                  options={draft.nodes.map((_, index) => `Node ${index + 1}`)}
+                  onChange={(indices) => changeFallMarkers(torsoBone, indices)}
+                  onPreview={(indices) => setFallPreview({ upperNodes: indices })}
+                />
               </fieldset>
             )}
 

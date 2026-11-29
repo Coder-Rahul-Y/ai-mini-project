@@ -40,6 +40,27 @@ describe("custom creatures", () => {
     expect(removeCreaturePart(valid, 0).muscles).toEqual([{ a: 0, b: { bone: 0 } }]);
   });
 
+  it("validates and reindexes fall markers when nodes or bones are erased", () => {
+    const marked: Morphology = {
+      ...creature,
+      nodes: [...creature.nodes, { x: 0.1, y: 0.8 }],
+      bones: [...creature.bones, { a: 2, b: 3 }],
+      fallMarkers: { torsoBone: 1, upperNodes: [2, 3] },
+    };
+    expect(validateCreature(marked)).toBeNull();
+    expect(validateCreature({ ...marked, fallMarkers: { torsoBone: 2 } })).toMatch(/existing torso/);
+    expect(validateCreature({ ...marked, fallMarkers: { upperNode: -1 } })).toMatch(/existing upper-body/);
+    expect(validateCreature({ ...marked, fallMarkers: { upperNodes: [2, 4] } })).toMatch(/existing nodes/);
+    expect(validateCreature({ ...marked, fallMarkers: { upperNodes: [2, 2] } })).toMatch(/different existing nodes/);
+    const horizontal = { ...marked, nodes: [...creature.nodes, { x: 0.9, y: 0.3 }] };
+    expect(validateCreature(horizontal)).toMatch(/more vertical than horizontal/);
+    expect(removeCreaturePart(marked, 0).fallMarkers).toEqual({ torsoBone: 0, upperNodes: [1, 2] });
+    expect(removeCreaturePart(marked, { bone: 1 }).fallMarkers?.torsoBone).toBeUndefined();
+    const withoutTop = removeCreaturePart(marked, 3);
+    expect(withoutTop.fallMarkers?.upperNodes).toEqual([2]);
+    expect(removeCreaturePart(withoutTop, 2).fallMarkers).toBeUndefined();
+  });
+
   it("locks node rotation and transmits motion through a midpoint muscle", () => {
     const customBody: Morphology = {
       ...creature,
@@ -80,9 +101,11 @@ describe("custom creatures", () => {
       setItem: (key: string, value: string) => storage.set(key, value),
     } });
     try {
-      writeSavedCreatures([creature]);
+      const marked = { ...creature, id: "custom-marked", fallMarkers: { torsoBone: 0, upperNodes: [1, 2] } };
+      const legacy = { ...creature, id: "custom-legacy", fallMarkers: { upperNode: 2 } };
+      writeSavedCreatures([creature, marked, legacy]);
       expect(storage.has(CREATURE_STORAGE_KEY)).toBe(true);
-      expect(readSavedCreatures()).toEqual([creature]);
+      expect(readSavedCreatures()).toEqual([creature, marked, legacy]);
       const [savedCreature] = readSavedCreatures();
       const config = { ...DEFAULT_CONFIG, maxSteps: 50 };
       const genome = randomGenome(networkSpec(savedCreature, config.hiddenSize), mulberry32(1));

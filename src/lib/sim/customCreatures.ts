@@ -1,4 +1,4 @@
-import type { Morphology, MuscleAnchor, MuscleDef, NodeDef } from "../../types";
+import type { FallMarkers, Morphology, MuscleAnchor, MuscleDef, NodeDef } from "../../types";
 import { anchorPosition, sameAnchor, sameConnection } from "./anchors";
 
 export const CREATURE_STORAGE_KEY = "neuroevolution.custom-creatures.v1";
@@ -33,9 +33,13 @@ function isAnchor(value: unknown, nodeCount: number, boneCount: number): value i
     isIndex((value as { bone?: unknown }).bone, boneCount));
 }
 
+export function getUpperBodyNodes(markers: FallMarkers | undefined): number[] {
+  return markers?.upperNodes ?? (markers?.upperNode === undefined ? [] : [markers.upperNode]);
+}
+
 export function validateCreature(value: unknown): string | null {
   if (!value || typeof value !== "object") return "The creature data is missing.";
-  const { name, nodes, bones, muscles } = value as Partial<Morphology>;
+  const { name, nodes, bones, muscles, fallMarkers } = value as Partial<Morphology>;
   if (typeof name !== "string" || !name.trim() || name.length > 60) {
     return "Enter a name of up to 60 characters.";
   }
@@ -63,6 +67,27 @@ export function validateCreature(value: unknown): string | null {
       return "Each connection must join two different nodes, with one connection per pair.";
     }
     connect(edge.a, edge.b);
+  }
+
+  if (fallMarkers !== undefined) {
+    if (!fallMarkers || typeof fallMarkers !== "object" || Array.isArray(fallMarkers)) {
+      return "Choose valid fall markers.";
+    }
+    const { torsoBone, upperNode, upperNodes } = fallMarkers;
+    if (torsoBone !== undefined) {
+      if (!isIndex(torsoBone, bones.length)) return "Choose an existing torso bone.";
+      const { a, b } = bones[torsoBone];
+      if (Math.abs(nodes[b].y - nodes[a].y) <= Math.abs(nodes[b].x - nodes[a].x)) {
+        return "Choose a torso bone that starts more vertical than horizontal.";
+      }
+    }
+    if (upperNode !== undefined && !isIndex(upperNode, nodes.length)) {
+      return "Choose an existing upper-body node.";
+    }
+    if (upperNodes !== undefined && (!Array.isArray(upperNodes) || upperNodes.length > nodes.length ||
+      !upperNodes.every((index) => isIndex(index, nodes.length)) || new Set(upperNodes).size !== upperNodes.length)) {
+      return "Choose different existing nodes as upper-body markers.";
+    }
   }
 
   const links: Pick<MuscleDef, "a" | "b">[] = [...bones];
@@ -123,7 +148,15 @@ export function removeCreaturePart(creature: Morphology, part: MuscleAnchor): Mo
     const b = reindex(muscle.b);
     if (a !== null && b !== null) muscles.push({ ...muscle, a, b });
   }
-  return { ...creature, nodes: creature.nodes.filter((_, index) => index !== removedNode), bones, muscles };
+  const next = { ...creature, nodes: creature.nodes.filter((_, index) => index !== removedNode), bones, muscles };
+  if (creature.fallMarkers) {
+    const { torsoBone } = creature.fallMarkers;
+    const torso = torsoBone === undefined ? undefined : boneIndices.get(torsoBone);
+    const upperNodes = getUpperBodyNodes(creature.fallMarkers).filter((index) => index !== removedNode).map(nodeIndex);
+    if (torso === undefined && upperNodes.length === 0) delete next.fallMarkers;
+    else next.fallMarkers = { torsoBone: torso, upperNodes };
+  }
+  return next;
 }
 
 export function readSavedCreatures(): Morphology[] {

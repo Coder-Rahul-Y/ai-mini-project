@@ -80,7 +80,7 @@ export class EvolutionController {
 
   /** Evaluate a single genome on the main thread (fallback + watch mode). */
   evaluateOne(genome: Genome, config = this.opts.config): number {
-    const result = runEpisode(this.opts.morph, this.opts.terrain, genome, config);
+    const result = runEpisode(this.opts.morph, this.opts.terrain, genome, config, this.opts.task);
     return evaluateFitness(this.opts.task, result);
   }
 

@@ -8,6 +8,8 @@ export interface EpisodeResult {
   startY: number;
   /** Centre-of-mass rightmost x reached (metres). */
   rightmostX: number;
+  /** Run scoring cutoff when a marked creature ends the episode while falling. */
+  runRightmostX?: number;
   /** Centre-of-mass x at the end / collapse (metres). */
   finalX: number;
   /** Centre-of-mass max rise above the spawn height (metres). */
@@ -24,11 +26,7 @@ export interface EpisodeResult {
 export function evaluateFitness(task: Task, r: EpisodeResult): number {
   switch (task) {
     case "run": {
-      // Reward distance progressed. Using the rightmost reach rather than final
-      // x means tumbling forward still scores, which is fine for the first
-      // experiments; a survival penalty option is described in the proposal.
-      const distance = Math.max(0, r.rightmostX - r.startX);
-      return distance;
+      return Math.max(0, (r.runRightmostX ?? r.rightmostX) - r.startX);
     }
     case "jump": {
       // Reward how high the centre of mass rises above its spawn.

@@ -126,7 +126,7 @@ export function createWorld(config: TerrainConfig): SimWorld {
  */
 function wireContactTracker(world: World, tracker: ContactTracker): void {
   const isTerrain = (v: unknown): boolean => v === TERRAIN_TAG;
-  const isCreature = (v: unknown): boolean =>
+  const isCreature = (v: unknown): v is { objectTag: "creature"; node: PhysNode } =>
     typeof v === "object" && v !== null && (v as { objectTag?: string }).objectTag === "creature";
 
   const key = (p: PhysNode, on: boolean): void => {
@@ -139,15 +139,15 @@ function wireContactTracker(world: World, tracker: ContactTracker): void {
   world.on("begin-contact", (contact) => {
     const a = contact.getFixtureA().getBody().getUserData();
     const b = contact.getFixtureB().getBody().getUserData();
-    if (isTerrain(a) && isCreature(b)) key(b as PhysNode, true);
-    else if (isCreature(a) && isTerrain(b)) key(a as PhysNode, true);
+    if (isTerrain(a) && isCreature(b)) key(b.node, true);
+    else if (isCreature(a) && isTerrain(b)) key(a.node, true);
   });
 
   world.on("end-contact", (contact) => {
     const a = contact.getFixtureA().getBody().getUserData();
     const b = contact.getFixtureB().getBody().getUserData();
-    if (isTerrain(a) && isCreature(b)) key(b as PhysNode, false);
-    else if (isCreature(a) && isTerrain(b)) key(a as PhysNode, false);
+    if (isTerrain(a) && isCreature(b)) key(b.node, false);
+    else if (isCreature(a) && isTerrain(b)) key(a.node, false);
   });
 }
 

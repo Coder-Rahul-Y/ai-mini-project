@@ -1,10 +1,11 @@
-import type { Genome, GAConfig, Morphology, TerrainConfig } from "../../types";
+import type { Genome, GAConfig, Morphology, Task, TerrainConfig } from "../../types";
 import type { EpisodeResult } from "../ga/fitness";
 import { createWorld, stepWorld } from "../physics/world";
 import { buildCreature } from "../physics/creature";
 import { networkSpec, readSensors, centreOfMassPos } from "../physics/sensors";
 import { forward, outputToLength } from "../nn/network";
 import type { PhysCreature, SimWorld } from "../physics/types";
+import { createRunFallTracker } from "./runFall";
 
 /**
  * Episode runner: steps one creature through one episode and produces the data
@@ -31,9 +32,10 @@ export function runEpisode(
   morph: Morphology,
   terrain: TerrainConfig,
   genome: Genome,
-  config: GAConfig
+  config: GAConfig,
+  task: Task = "run",
 ): EpisodeResult {
-  const session = createSession(morph, terrain, genome, config);
+  const session = createSession(morph, terrain, genome, config, task);
   while (!session.step()) {
     /* keep stepping until finished */
   }
@@ -45,13 +47,15 @@ export function createSession(
   morph: Morphology,
   terrain: TerrainConfig,
   genome: Genome,
-  config: GAConfig
+  config: GAConfig,
+  task: Task = "run",
 ): EpisodeSession {
   const world = createWorld(terrain);
   const creature = buildCreature(world, morph);
   const spec = networkSpec(morph, config.hiddenSize);
   const sensorBuf = new Float32Array(spec.inputSize);
   const com = centreOfMassPos(creature);
+  const fallTracker = task === "run" ? createRunFallTracker(creature, com.x) : null;
 
   const result: EpisodeResult = {
     steps: 0,
@@ -101,13 +105,16 @@ export function createSession(
       if (rise > this.result.maxRiseY) this.result.maxRiseY = rise;
 
       // Finish conditions.
+      const toppled = fallTracker?.step(p.x) ?? false;
       const fellDown = p.y < this.world.terrain.groundY - 1.2;
       const fellBack = p.x < this.result.startX - 6;
       const flownOff = p.x - this.result.startX > config.maxSteps * 0.4;
 
-      if (this.stepCount >= config.maxSteps || fellDown || fellBack || flownOff) {
+      if (this.stepCount >= config.maxSteps || toppled || fellDown || fellBack || flownOff) {
         this.result.finalX = p.x;
-        this.result.collapsed = fellDown || fellBack;
+        const rightmostBeforeFall = fallTracker?.rightmostBeforeFall;
+        if (rightmostBeforeFall !== undefined) this.result.runRightmostX = rightmostBeforeFall;
+        this.result.collapsed = toppled || fellDown || fellBack;
         this.result.collapsedAt = this.stepCount;
         this.finished = true;
       }

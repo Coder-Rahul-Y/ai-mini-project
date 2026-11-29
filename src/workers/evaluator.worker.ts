@@ -36,7 +36,7 @@ ctx.onmessage = (ev: MessageEvent<EvalRequest>) => {
 
   for (let i = 0; i < popSize; i++) {
     const genome: Genome = packed.subarray(i * genomeSize, (i + 1) * genomeSize);
-    const result = runEpisode(morph, terrain, genome, config);
+    const result = runEpisode(morph, terrain, genome, config, task);
     fitness[i] = evaluateFitness(task, result);
   }
 

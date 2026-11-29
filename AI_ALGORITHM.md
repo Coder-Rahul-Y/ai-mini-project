@@ -59,11 +59,13 @@ The physics engine moves the joint toward that target. At the next step, the con
 
 | Task | Score the GA maximizes |
 | --- | --- |
-| Run | Maximum rightward distance reached from the starting position, with a minimum of zero. |
+| Run | Maximum rightward distance reached from the starting position, with a minimum of zero. For creatures with fall markers, movement leading into a fall is excluded. |
 | Jump | Maximum vertical rise above the starting height, multiplied by 10. |
 | Survive | Percentage of the episode completed (0–100), plus 0.5 points per metre of rightward displacement at the end. |
 
-The simulator measures position using the mean of the creature’s node positions. The Run score uses the farthest point reached, so a creature that tumbles forward and then slides back keeps credit for its farthest reach. The fitness score is the feedback the GA uses to select controllers. It can search using this score without calculating gradients through the physics simulation.
+The simulator measures position using the mean of the creature’s node positions. In the creature editor, you can mark a torso bone and any number of upper-body nodes to detect falls in Run mode. Each step counts toward a fall if the torso tilts at least 45° from vertical or at least one marked upper-body node touches terrain. After 0.4 consecutive seconds of this, the episode ends. The score excludes movement from the half-second before the first sign of falling onward. A stumble that clears before the episode ends keeps its distance credit. Creatures with no markers use their farthest point reached for the whole episode.
+
+The fitness score is the feedback the GA uses to select controllers. It can search using this score without calculating gradients through the physics simulation.
 
 ## Default simulator settings
 

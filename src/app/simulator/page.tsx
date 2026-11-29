@@ -274,7 +274,7 @@ export default function SimulatorPage() {
     const st = useSimStore.getState();
     const config = { ...st.config, maxSteps };
     const sessions = genomes.map((genome) =>
-      createSession(st.morphology, terrainConfig(st.terrainKind), new Float32Array(genome), config)
+      createSession(st.morphology, terrainConfig(st.terrainKind), new Float32Array(genome), config, st.task)
     );
 
     replay(() => {
@@ -289,7 +289,7 @@ export default function SimulatorPage() {
   function watchGenome(genome: Float32Array, maxSteps?: number) {
     const st = useSimStore.getState();
     const config = { ...st.config, maxSteps: maxSteps ?? st.config.maxSteps };
-    const session = createSession(st.morphology, terrainConfig(st.terrainKind), genome, config);
+    const session = createSession(st.morphology, terrainConfig(st.terrainKind), genome, config, st.task);
     replay(() => session.step(), () => frameFromSession(session), session);
   }
 
