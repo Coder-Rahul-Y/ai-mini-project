@@ -44,6 +44,28 @@ describe("single-operator invariants", () => {
 });
 
 describe("population evolution", () => {
+  it("records the actual crossover choices before mutation", () => {
+    const population = initPopulation(4, SPEC, 19);
+    const { nextPopulation, origins } = evolveGeneration({ population, fitness: [1, 2, 3, 4] }, {
+      ...CONFIG, populationSize: 12, eliteCount: 1, crossoverProb: 1, mutationRate: 0,
+    }, mulberry32(42));
+    expect(origins[0]).toEqual({ kind: "elite", first: 3 });
+    expect(nextPopulation[0]).toEqual(population[3]);
+    const maskValues = new Set<number>();
+    for (let index = 1; index < origins.length; index++) {
+      const origin = origins[index];
+      if (origin.kind !== "crossover") throw new Error("Expected crossover");
+      const { first, second, fromSecondParent } = origin;
+      expect(fromSecondParent).toHaveLength(size);
+      const inherited = Float32Array.from(fromSecondParent, (parent, gene) => {
+        maskValues.add(parent);
+        return population[parent === 1 ? second : first][gene];
+      });
+      expect(nextPopulation[index]).toEqual(inherited);
+    }
+    expect(maskValues).toEqual(new Set([0, 1]));
+  });
+
   it("keeps population size and preserves the elite", () => {
     const rng = mulberry32(7);
     const population = initPopulation(CONFIG.populationSize, SPEC, 7);

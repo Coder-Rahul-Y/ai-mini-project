@@ -62,28 +62,6 @@ export interface Morphology {
   fallMarkers?: FallMarkers;
 }
 
-/* ---------------------------------- Terrain ---------------------------------- */
-
-export type TerrainKind = "flat" | "obstacles" | "holes" | "stairs";
-
-export interface TerrainConfig {
-  kind: TerrainKind;
-  /** Top surface of the ground, so a creature spawns at groundY + node height. */
-  groundY: number;
-  /** How far the ground extends left of the spawn point (meters). */
-  padLeft: number;
-  /** How far the ground extends right of the spawn point (meters). */
-  padRight: number;
-  /** Obstacle blocks (for the "obstacles" terrain). */
-  obstacles?: { x: number; w: number; h: number }[];
-  /** Pit widths centered at x (for the "holes" terrain). */
-  holes?: { x: number; w: number }[];
-  /** Step configuration (for the "stairs" terrain). */
-  stairs?: { stepW: number; stepH: number; count: number };
-}
-
-export type Task = "run" | "jump" | "survive";
-
 /* ---------------------------------- Genetic algorithm ---------------------------------- */
 
 /** A genome is just a flat array of network weights. */
@@ -136,8 +114,8 @@ export interface ExportBundle {
   app: string;
   version: number;
   seed: number;
-  task: Task;
-  terrain: TerrainKind;
+  task: "run";
+  terrain: "flat";
   morphology: Morphology;
   // genome as regular array so it can be JSON.stringify'd
   genome: number[];

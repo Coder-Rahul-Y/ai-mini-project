@@ -18,6 +18,10 @@ export interface EvaledPopulation {
   fitness: number[];
 }
 
+export type GenomeOrigin<Parent = number> =
+  | { kind: "elite" | "copy"; first: Parent }
+  | { kind: "crossover"; first: Parent; second: Parent; fromSecondParent: Uint8Array };
+
 /** Fresh random population, deterministically seeded. */
 export function initPopulation(popSize: number, spec: NetworkSpec, seed: number): Genome[] {
   const rng = mulberry32(seed);
@@ -43,7 +47,7 @@ export function evolveGeneration(
   evaled: EvaledPopulation,
   config: GAConfig,
   rng: RNG
-): { nextPopulation: Genome[]; nextRng: RNG; stats: FitnessStats } {
+): { nextPopulation: Genome[]; origins: GenomeOrigin[]; nextRng: RNG; stats: FitnessStats } {
   const { population, fitness } = evaled;
   const n = population.length;
 
@@ -51,11 +55,13 @@ export function evolveGeneration(
   const order = population.map((_, i) => i).sort((a, b) => fitness[b] - fitness[a]);
 
   const nextPopulation: Genome[] = [];
+  const origins: GenomeOrigin[] = [];
 
   // Elites unchanged.
   const eliteCount = Math.min(config.eliteCount, n, config.populationSize);
   for (let i = 0; i < eliteCount; i++) {
     nextPopulation.push(cloneGenome(population[order[i]]));
+    origins.push({ kind: "elite", first: order[i] });
   }
 
   // Fill the rest via tournament + crossover + mutation.
@@ -66,13 +72,16 @@ export function evolveGeneration(
 
     let child: Genome;
     if (rng() < config.crossoverProb) {
-      child = uniformCrossover(population[p1Idx], population[p2Idx], 0.5, rng);
+      const fromSecondParent = new Uint8Array(population[p1Idx].length);
+      child = uniformCrossover(population[p1Idx], population[p2Idx], 0.5, rng, fromSecondParent);
+      origins.push({ kind: "crossover", first: p1Idx, second: p2Idx, fromSecondParent });
     } else {
       child = cloneGenome(population[p1Idx]);
+      origins.push({ kind: "copy", first: p1Idx });
     }
     mutate(child, config.mutationRate, config.mutationSigma, rng);
     nextPopulation.push(child);
   }
 
-  return { nextPopulation, nextRng: rng, stats: { generation: 0, ...summarizeFitness(fitness) } };
+  return { nextPopulation, origins, nextRng: rng, stats: { generation: 0, ...summarizeFitness(fitness) } };
 }

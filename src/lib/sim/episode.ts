@@ -1,6 +1,6 @@
-import type { Genome, GAConfig, Morphology, Task, TerrainConfig } from "../../types";
+import type { Genome, GAConfig, Morphology, NetworkSpec } from "../../types";
 import type { EpisodeResult } from "../ga/fitness";
-import { createWorld, stepWorld } from "../physics/world";
+import { createWorld, FLAT_GROUND, stepWorld } from "../physics/world";
 import { buildCreature } from "../physics/creature";
 import { networkSpec, readSensors, centreOfMassPos } from "../physics/sensors";
 import { forward, outputToLength } from "../nn/network";
@@ -25,17 +25,26 @@ export interface EpisodeSession {
   /** advance one physics step; returns true when the episode is finished */
   step(): boolean;
   outputs: Float32Array;
+  networkSnapshot(): NetworkSnapshot;
+}
+
+export interface NetworkSnapshot {
+  morphology: Morphology;
+  spec: NetworkSpec;
+  genome: Genome;
+  stepCount: number;
+  inputs: Float32Array;
+  hidden: Float32Array;
+  outputs: Float32Array;
 }
 
 /** Evaluate a genome in one episode (used by the GA workers). */
 export function runEpisode(
   morph: Morphology,
-  terrain: TerrainConfig,
   genome: Genome,
   config: GAConfig,
-  task: Task = "run",
 ): EpisodeResult {
-  const session = createSession(morph, terrain, genome, config, task);
+  const session = createSession(morph, genome, config);
   while (!session.step()) {
     /* keep stepping until finished */
   }
@@ -45,26 +54,22 @@ export function runEpisode(
 /** Build a re-playable episode session for a genome. */
 export function createSession(
   morph: Morphology,
-  terrain: TerrainConfig,
   genome: Genome,
   config: GAConfig,
-  task: Task = "run",
 ): EpisodeSession {
-  const world = createWorld(terrain);
+  const world = createWorld();
   const creature = buildCreature(world, morph);
   const spec = networkSpec(morph, config.hiddenSize);
   const sensorBuf = new Float32Array(spec.inputSize);
+  const hiddenBuf = new Float32Array(spec.hiddenSize);
   const com = centreOfMassPos(creature);
-  const fallTracker = task === "run" ? createRunFallTracker(creature, com.x) : null;
+  const fallTracker = createRunFallTracker(creature, com.x);
 
   const result: EpisodeResult = {
     steps: 0,
-    maxSteps: config.maxSteps,
     startX: com.x,
-    startY: com.y,
     rightmostX: com.x,
     finalX: com.x,
-    maxRiseY: 0,
     collapsed: false,
     collapsedAt: -1,
   };
@@ -76,12 +81,28 @@ export function createSession(
     finished: false,
     stepCount: 0,
     outputs: new Float32Array(spec.outputSize),
+    networkSnapshot() {
+      let outputs = this.outputs;
+      if (this.stepCount === 0) {
+        readSensors(creature, sensorBuf, 0);
+        outputs = forward(sensorBuf, genome, spec, hiddenBuf);
+      }
+      return {
+        morphology: morph,
+        spec,
+        genome,
+        stepCount: this.stepCount,
+        inputs: sensorBuf.slice(),
+        hidden: hiddenBuf.slice(),
+        outputs: outputs.slice(),
+      };
+    },
     step() {
       if (this.finished) return true;
 
       // Sense → think → act. Pass the step count so the CPG oscillators advance.
       readSensors(this.creature, sensorBuf, this.stepCount);
-      this.outputs = forward(sensorBuf, genome, spec);
+      this.outputs = forward(sensorBuf, genome, spec, hiddenBuf);
 
       for (let i = 0; i < this.creature.muscles.length; i++) {
         const m = this.creature.muscles[i];
@@ -101,12 +122,10 @@ export function createSession(
       // Track metrics.
       const p = centreOfMassPos(this.creature);
       if (p.x > this.result.rightmostX) this.result.rightmostX = p.x;
-      const rise = p.y - this.result.startY;
-      if (rise > this.result.maxRiseY) this.result.maxRiseY = rise;
 
       // Finish conditions.
       const toppled = fallTracker?.step(p.x) ?? false;
-      const fellDown = p.y < this.world.terrain.groundY - 1.2;
+      const fellDown = p.y < FLAT_GROUND.top - 1.2;
       const fellBack = p.x < this.result.startX - 6;
       const flownOff = p.x - this.result.startX > config.maxSteps * 0.4;
 

@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import type { GAConfig, Genome, Morphology, Task, TerrainConfig, NetworkSpec } from "../types";
+import type { GAConfig, Genome, Morphology } from "../types";
 import { runEpisode } from "../lib/sim/episode";
 import { evaluateFitness } from "../lib/ga/fitness";
 
@@ -12,10 +12,7 @@ import { evaluateFitness } from "../lib/ga/fitness";
 export interface EvalRequest {
   id: number;
   morph: Morphology;
-  terrain: TerrainConfig;
   config: GAConfig;
-  task: Task;
-  spec: NetworkSpec;
   genomeSize: number;
   /** popSize * genomeSize packed array (transferable). */
   packed: Float32Array;
@@ -30,14 +27,13 @@ export interface EvalResponse {
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
 ctx.onmessage = (ev: MessageEvent<EvalRequest>) => {
-  const { id, morph, terrain, config, task, spec, genomeSize, packed } = ev.data;
+  const { id, morph, config, genomeSize, packed } = ev.data;
   const popSize = Math.floor(packed.length / genomeSize);
   const fitness = new Float32Array(popSize);
 
   for (let i = 0; i < popSize; i++) {
     const genome: Genome = packed.subarray(i * genomeSize, (i + 1) * genomeSize);
-    const result = runEpisode(morph, terrain, genome, config, task);
-    fitness[i] = evaluateFitness(task, result);
+    fitness[i] = evaluateFitness(runEpisode(morph, genome, config));
   }
 
   const response: EvalResponse = { id, fitness };

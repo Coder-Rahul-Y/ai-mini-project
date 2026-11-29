@@ -2,39 +2,28 @@
  * Headless diagnostic: run the real EvolutionController (no browser) and print
  * fitness per generation, so we can see whether the GA is actually climbing.
  *
- *   npx tsx scripts/bench.ts [generations] [task]
+ *   npm exec -- vite-node scripts/bench.ts [generations] <creature.json>
  */
+import { readFileSync } from "node:fs";
 import { EvolutionController } from "../src/lib/ga/evolution";
-import { terrainConfig } from "../src/lib/physics/terrain";
-import { getMorphology } from "../src/lib/sim/morphologies";
-import type { GAConfig, Task } from "../src/types";
+import { validateCreature } from "../src/lib/sim/customCreatures";
+import { DEFAULT_CONFIG } from "../src/store/useSimStore";
+import type { Morphology } from "../src/types";
 
 const generations = Number(process.argv[2]) || 12;
-const task = (process.argv[3] as Task) || "run";
-const morphId = process.argv[4] || "tipper";
-
-const config: GAConfig = {
-  populationSize: 100,
-  mutationRate: 0.05,
-  mutationSigma: 0.1,
-  crossoverProb: 0.7,
-  eliteCount: 5,
-  tournamentSize: 3,
-  hiddenSize: 8,
-  maxSteps: 600,
-  seed: 1,
-};
+const creatureFile = process.argv[3];
 
 async function main() {
-  const ctrl = new EvolutionController({
-    config,
-    morph: getMorphology(morphId),
-    terrain: terrainConfig("flat"),
-    task,
-  });
+  if (!creatureFile) throw new Error("Usage: npm exec -- vite-node scripts/bench.ts <generations> <creature.json>");
+  const data = JSON.parse(readFileSync(creatureFile, "utf8"));
+  const morph = (data?.morphology ?? data) as Morphology;
+  const error = validateCreature(morph);
+  if (error) throw new Error(error);
+  const config = DEFAULT_CONFIG;
+  const ctrl = new EvolutionController({ config, morph });
 
   const t0 = Date.now();
-  console.log(`task=${task} morph=walker population=${config.populationSize} maxSteps=${config.maxSteps}\n`);
+  console.log(`Run on flat ground · ${morph.name} · population ${config.populationSize} · ${config.maxSteps} steps\n`);
   console.log(`${"gen".padEnd(4)} ${"best".padEnd(10)} ${"avg".padEnd(10)} ${"worst".padEnd(10)}`);
   console.log("-".repeat(40));
   for (let g = 1; g <= generations; g++) {

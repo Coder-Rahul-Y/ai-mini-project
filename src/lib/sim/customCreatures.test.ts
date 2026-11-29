@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { Morphology } from "../../types";
 import { randomGenome, zeroGenome } from "../nn/genome";
 import { networkSpec } from "../physics/sensors";
-import { terrainConfig } from "../physics/terrain";
 import { mulberry32 } from "../rng";
 import { DEFAULT_CONFIG } from "../../store/useSimStore";
 import { CREATURE_STORAGE_KEY, readSavedCreatures, removeCreaturePart, validateCreature, writeSavedCreatures } from "./customCreatures";
@@ -71,7 +70,7 @@ describe("custom creatures", () => {
     const config = { ...DEFAULT_CONFIG, maxSteps: 60 };
     const spec = networkSpec(customBody, config.hiddenSize);
     const genome = zeroGenome(spec);
-    const session = createSession(customBody, terrainConfig("flat"), genome, config);
+    const session = createSession(customBody, genome, config);
     const [bone] = session.creature.bones;
     const [muscle] = session.creature.muscles;
     expect(muscle.joint.getBodyA()).toBe(bone.anchorBody);
@@ -109,7 +108,7 @@ describe("custom creatures", () => {
       const [savedCreature] = readSavedCreatures();
       const config = { ...DEFAULT_CONFIG, maxSteps: 50 };
       const genome = randomGenome(networkSpec(savedCreature, config.hiddenSize), mulberry32(1));
-      const result = runEpisode(savedCreature, terrainConfig("flat"), genome, config);
+      const result = runEpisode(savedCreature, genome, config);
       expect(result.steps).toBe(50);
       expect(Number.isFinite(result.finalX)).toBe(true);
     } finally {

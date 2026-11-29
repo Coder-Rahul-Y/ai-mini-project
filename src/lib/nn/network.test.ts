@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { forward, outputToLength } from "./network";
-import { genomeSize, randomGenome, zeroGenome } from "./genome";
+import { genomeBits, genomeSize, randomGenome, zeroGenome } from "./genome";
 import type { NetworkSpec } from "../../types";
 import { mulberry32 } from "../rng";
 
@@ -15,6 +15,11 @@ describe("genome layout", () => {
   it("randomGenome length matches genomeSize", () => {
     const rng = mulberry32(5);
     expect(randomGenome(SPEC, rng).length).toBe(genomeSize(SPEC));
+  });
+
+  it("views the exact Float32 bits at the genome's byte offset", () => {
+    const genome = new Float32Array([7, 1, -0, 0, -2]).subarray(1);
+    expect(Array.from(genomeBits(genome))).toEqual([0x3F800000, 0x80000000, 0x00000000, 0xC0000000]);
   });
 });
 

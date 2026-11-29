@@ -1,4 +1,5 @@
 import type { Genome, NetworkSpec } from "@/types";
+import { genomeLayout } from "./genome";
 
 /**
  * Fixed feedforward network: inputs → hidden (tanh) → outputs (tanh).
@@ -10,20 +11,17 @@ import type { Genome, NetworkSpec } from "@/types";
 
 const tanh = (v: number): number => Math.tanh(v);
 
-export function forward(inputs: Float32Array | number[], genome: Genome, spec: NetworkSpec): Float32Array {
+export function forward(
+  inputs: Float32Array | number[],
+  genome: Genome,
+  spec: NetworkSpec,
+  hidden = new Float32Array(spec.hiddenSize),
+): Float32Array {
   const { inputSize, hiddenSize, outputSize } = spec;
-  // Layout (same as genomeSize in genome.ts):
-  //   input->hidden weights : inputSize * hiddenSize
-  //   hidden biases         : hiddenSize
-  //   hidden->output weights: hiddenSize * outputSize
-  //   output biases         : outputSize
-  const hBiasBase = inputSize * hiddenSize;
-  const h2oBase = hBiasBase + hiddenSize;
-  const oBiasBase = h2oBase + hiddenSize * outputSize;
+  const { hiddenBiases, outputWeights, outputBiases } = genomeLayout(spec);
 
-  const hidden = new Float32Array(hiddenSize);
   for (let h = 0; h < hiddenSize; h++) {
-    let sum = genome[hBiasBase + h]; // hidden bias
+    let sum = genome[hiddenBiases + h];
     for (let i = 0; i < inputSize; i++) {
       sum += inputs[i] * genome[h * inputSize + i]; // input->hidden weight
     }
@@ -32,9 +30,9 @@ export function forward(inputs: Float32Array | number[], genome: Genome, spec: N
 
   const out = new Float32Array(outputSize);
   for (let o = 0; o < outputSize; o++) {
-    let sum = genome[oBiasBase + o]; // output bias
+    let sum = genome[outputBiases + o];
     for (let h = 0; h < hiddenSize; h++) {
-      sum += hidden[h] * genome[h2oBase + o * hiddenSize + h]; // hidden->output weight
+      sum += hidden[h] * genome[outputWeights + o * hiddenSize + h];
     }
     out[o] = tanh(sum);
   }

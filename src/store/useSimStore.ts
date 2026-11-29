@@ -1,7 +1,6 @@
 "use client";
 import { create } from "zustand";
-import type { FitnessStats, GAConfig, Genome, Morphology, Task, TerrainKind } from "../types";
-import { DEFAULT_MORPHOLOGY_ID, getMorphology } from "../lib/sim/morphologies";
+import type { FitnessStats, GAConfig, Genome, Morphology } from "../types";
 
 export type RunStatus = "idle" | "running" | "paused" | "finished";
 
@@ -28,9 +27,7 @@ interface SimState {
   finishGenerationReplay: boolean;
 
   // scenario config
-  task: Task;
-  terrainKind: TerrainKind;
-  morphology: Morphology;
+  morphology: Morphology | null;
   config: GAConfig;
 
   // actions
@@ -39,8 +36,6 @@ interface SimState {
   pushStats: (s: FitnessStats) => void;
   setBestGenome: (g: number[] | null, fitness?: number, maxSteps?: number) => void;
   setFinishGenerationReplay: (enabled: boolean) => void;
-  setTask: (t: Task) => void;
-  setTerrain: (t: TerrainKind) => void;
   setMorphology: (morphology: Morphology) => void;
   setConfig: (patch: Partial<GAConfig>) => void;
   clearProgress: () => void;
@@ -55,9 +50,7 @@ export const useSimStore = create<SimState>((set) => ({
   bestMaxSteps: null,
   finishGenerationReplay: true,
 
-  task: "run",
-  terrainKind: "flat",
-  morphology: getMorphology(DEFAULT_MORPHOLOGY_ID),
+  morphology: null,
   config: DEFAULT_CONFIG,
 
   setStatus: (status) => set({ status }),
@@ -70,8 +63,6 @@ export const useSimStore = create<SimState>((set) => ({
       bestMaxSteps: bestGenome ? maxSteps ?? st.config.maxSteps : null,
     })),
   setFinishGenerationReplay: (finishGenerationReplay) => set({ finishGenerationReplay }),
-  setTask: (task) => set({ task }),
-  setTerrain: (terrainKind) => set({ terrainKind }),
   setMorphology: (morphology) => set({ morphology }),
   setConfig: (patch) => set((st) => ({ config: { ...st.config, ...patch } })),
   clearProgress: () =>

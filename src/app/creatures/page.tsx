@@ -12,7 +12,6 @@ import {
   validateCreature,
   writeSavedCreatures,
 } from "../../lib/sim/customCreatures";
-import { DEFAULT_MORPHOLOGY_ID, getMorphology } from "../../lib/sim/morphologies";
 import type { FallMarkers, Morphology, MuscleAnchor } from "../../types";
 
 const TOOLS: { id: DrawingTool; label: string; help: string }[] = [
@@ -67,16 +66,6 @@ export default function CreatureEditorPage() {
 
   function showError(message: string) {
     setNotice({ message, error: true });
-  }
-
-  function openTipper() {
-    const tipper = getMorphology(DEFAULT_MORPHOLOGY_ID);
-    openDraft({
-      ...tipper,
-      id: "",
-      name: "My Tipper",
-      nodes: tipper.nodes.map((node) => ({ ...node, x: node.x - 0.225, y: node.y + 1.2 })),
-    });
   }
 
   function saveCreature() {
@@ -144,9 +133,6 @@ export default function CreatureEditorPage() {
                 ? `${typeof selected === "number" ? `Node ${selected + 1}` : `Bone ${selected.bone + 1} midpoint`} selected. Choose the other ${tool === "bone" ? "node" : "anchor"}.`
                 : TOOLS.find(({ id }) => id === tool)?.help}
             </p>
-            <button type="button" onClick={openTipper} className="font-medium text-indigo-700 hover:underline">
-              Load Tipper example
-            </button>
           </div>
         </section>
 
@@ -218,7 +204,7 @@ export default function CreatureEditorPage() {
           <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <h2 className="font-semibold">Saved creatures</h2>
             {saved.length === 0 ? (
-              <p className="mt-2 text-sm text-slate-500">Creatures you save appear here and in the simulator’s Morphology list.</p>
+              <p className="mt-2 text-sm text-slate-500">Creatures you save appear here and in the simulator’s Creature list.</p>
             ) : (
               <ul className="mt-2 divide-y divide-slate-200">
                 {saved.map((creature) => (

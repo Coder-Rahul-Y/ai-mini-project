@@ -1,5 +1,5 @@
 import type { Body, DistanceJoint, World } from "planck";
-import type { BoneDef, Morphology, TerrainConfig } from "@/types";
+import type { BoneDef, Morphology } from "@/types";
 
 /**
  * Runtime physics objects. These wrap the planck handles so the rest of the
@@ -45,6 +45,5 @@ export interface ContactTracker {
 
 export interface SimWorld {
   world: World;
-  terrain: TerrainConfig;
   tracker: ContactTracker;
 }

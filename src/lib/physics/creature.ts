@@ -3,6 +3,7 @@ import type { Body } from "planck";
 import type { BoneDef, Morphology, MuscleAnchor, NodeDef } from "@/types";
 import { midpoint } from "../sim/anchors";
 import type { PhysBone, PhysCreature, PhysMuscle, PhysNode, SimWorld } from "./types";
+import { FLAT_GROUND } from "./world";
 
 /**
  * Build a physical creature from a morphology (pure JSON).
@@ -21,7 +22,7 @@ export function buildCreature(world: SimWorld, morph: Morphology): PhysCreature 
     ...morph.nodes.map((nd) => nd.y - (nd.radius ?? 0.12))
   );
   const gap = 0.02;
-  const dy = world.terrain.groundY - lowestBottom + gap;
+  const dy = FLAT_GROUND.top - lowestBottom + gap;
 
   const nodes: PhysNode[] = morph.nodes.map((nd, i) => createNode(world, nd, i, dy));
   const anchoredBones = new Set<number>();

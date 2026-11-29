@@ -13,13 +13,20 @@ import { randGaussian } from "../rng";
  *   output biases         : outputSize
  */
 
+export function genomeLayout({ inputSize, hiddenSize, outputSize }: NetworkSpec) {
+  const hiddenBiases = inputSize * hiddenSize;
+  const outputWeights = hiddenBiases + hiddenSize;
+  const outputBiases = outputWeights + hiddenSize * outputSize;
+  return { hiddenBiases, outputWeights, outputBiases };
+}
+
 export function genomeSize(spec: NetworkSpec): number {
-  return (
-    spec.inputSize * spec.hiddenSize +
-    spec.hiddenSize +
-    spec.hiddenSize * spec.outputSize +
-    spec.outputSize
-  );
+  return genomeLayout(spec).outputBiases + spec.outputSize;
+}
+
+/** View a genome's exact IEEE 754 bit patterns, including signed zero. */
+export function genomeBits(genome: Genome): Uint32Array {
+  return new Uint32Array(genome.buffer, genome.byteOffset, genome.length);
 }
 
 /**
@@ -35,18 +42,16 @@ export function genomeSize(spec: NetworkSpec): number {
 export function randomGenome(spec: NetworkSpec, rng: RNG): Genome {
   const g = new Float32Array(genomeSize(spec));
 
-  const nIH = spec.inputSize * spec.hiddenSize; // input->hidden weights
-  const hbStart = nIH; // hidden biases
-  const obStart = hbStart + spec.hiddenSize + spec.hiddenSize * spec.outputSize; // output biases
+  const { hiddenBiases, outputWeights, outputBiases } = genomeLayout(spec);
 
   const weightScale = Math.sqrt(2 / (spec.inputSize + spec.hiddenSize));
   const hiddenBiasScale = 0.8;
   const outputBiasScale = 1.0;
 
   for (let i = 0; i < g.length; i++) {
-    if (i >= hbStart && i < hbStart + spec.hiddenSize) {
+    if (i >= hiddenBiases && i < outputWeights) {
       g[i] = randGaussian(rng, hiddenBiasScale);
-    } else if (i >= obStart) {
+    } else if (i >= outputBiases) {
       g[i] = randGaussian(rng, outputBiasScale);
     } else {
       g[i] = randGaussian(rng, weightScale);

@@ -1,7 +1,6 @@
 "use client";
 import { useSimStore } from "../store/useSimStore";
-import { MORPHOLOGIES } from "../lib/sim/morphologies";
-import type { Morphology, Task, TerrainKind } from "../types";
+import type { Morphology } from "../types";
 
 interface Props {
   parametersLocked: boolean;
@@ -14,28 +13,22 @@ interface Props {
   onResume: () => void;
   onWatchBest: () => void;
   onWatchRandom: () => void;
-  onStep: () => void;
   onReset: () => void;
   onExport: () => void;
   onImport: (file: File) => void;
 }
 
-const TASKS: Task[] = ["run", "jump", "survive"];
-const TERRAINS: TerrainKind[] = ["flat", "obstacles", "holes", "stairs"];
-
 export default function ControlPanel(props: Props) {
   const status = useSimStore((s) => s.status);
-  const task = useSimStore((s) => s.task);
-  const terrainKind = useSimStore((s) => s.terrainKind);
   const morphology = useSimStore((s) => s.morphology);
+  const hasBest = useSimStore((s) => s.bestGenome !== null);
   const generation = useSimStore((s) => s.generation);
   const finishGenerationReplay = useSimStore((s) => s.finishGenerationReplay);
+  const setFinishGenerationReplay = useSimStore((s) => s.setFinishGenerationReplay);
 
-  const { setTask, setTerrain, setFinishGenerationReplay } = useSimStore.getState();
-  const builtIn = MORPHOLOGIES.some(({ id }) => id === morphology.id);
-  const customCreatures = builtIn
-    ? props.savedCreatures
-    : [morphology, ...props.savedCreatures.filter(({ id }) => id !== morphology.id)];
+  const creatures = morphology
+    ? [morphology, ...props.savedCreatures.filter(({ id }) => id !== morphology.id)]
+    : props.savedCreatures;
 
   return (
     <div className="space-y-3">
@@ -43,7 +36,8 @@ export default function ControlPanel(props: Props) {
         {status !== "running" ? (
           <button
             onClick={props.onEvolve}
-            className="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+            disabled={!morphology}
+            className="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
           >
             {generation === 0 ? "Evolve" : "Start new run"}
           </button>
@@ -60,15 +54,12 @@ export default function ControlPanel(props: Props) {
             Resume
           </button>
         )}
-        <button onClick={props.onStep} disabled={props.settingsRequireNewRun}
-          className="rounded bg-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">
-          Step
-        </button>
-        <button onClick={props.onWatchBest} disabled={props.settingsRequireNewRun}
+        <button onClick={props.onWatchBest} disabled={!hasBest || props.settingsRequireNewRun}
           className="rounded bg-sky-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
           👁 Watch best
         </button>
-        <button onClick={props.onWatchRandom} className="rounded bg-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">
+        <button onClick={props.onWatchRandom} disabled={!morphology}
+          className="rounded bg-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">
           Watch random
         </button>
         <button type="button" onClick={props.onReset} className="rounded border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
@@ -76,7 +67,7 @@ export default function ControlPanel(props: Props) {
         </button>
       </div>
       {props.settingsRequireNewRun && (
-        <p className="text-sm text-slate-600">Start a new run to use the changed seed, task, terrain, or hidden layer size.</p>
+        <p className="text-sm text-slate-600">Start a new run to use the changed seed or hidden layer size.</p>
       )}
 
       <button
@@ -95,53 +86,20 @@ export default function ControlPanel(props: Props) {
         </span>
       </button>
 
-      <fieldset disabled={props.parametersLocked} aria-label="Scenario settings" className="grid grid-cols-2 gap-3 disabled:opacity-50">
+      <fieldset disabled={props.parametersLocked} aria-label="Run settings" className="grid grid-cols-2 gap-3 disabled:opacity-50">
         <label className="block">
-          <span className="mb-1 block text-xs text-slate-500">Task</span>
+          <span className="mb-1 block text-xs text-slate-500">Creature</span>
           <select
             className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
-            value={task}
-            onChange={(e) => setTask(e.target.value as Task)}
-          >
-            {TASKS.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-xs text-slate-500">Morphology</span>
-          <select
-            className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
-            value={morphology.id}
-            onChange={(e) => {
-              const creature = [...MORPHOLOGIES, ...customCreatures].find(({ id }) => id === e.target.value);
+            value={morphology?.id ?? ""}
+            disabled={creatures.length === 0}
+            onChange={(event) => {
+              const creature = creatures.find(({ id }) => id === event.target.value);
               if (creature) props.onSelectMorphology(creature);
             }}
           >
-            <optgroup label="Built-in creatures">
-              {MORPHOLOGIES.map(({ id, name }) => <option key={id} value={id}>{name.split(" (")[0]}</option>)}
-            </optgroup>
-            {customCreatures.length > 0 && (
-              <optgroup label="Custom creatures">
-                {customCreatures.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </optgroup>
-            )}
-          </select>
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-xs text-slate-500">Terrain</span>
-          <select
-            className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
-            value={terrainKind}
-            onChange={(e) => setTerrain(e.target.value as TerrainKind)}
-          >
-            {TERRAINS.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
+            {!morphology && <option value="">{creatures.length ? "Select a creature" : "No saved creatures"}</option>}
+            {creatures.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
         <label className="block">
@@ -157,7 +115,7 @@ export default function ControlPanel(props: Props) {
       </fieldset>
 
       <div className="flex gap-2">
-        <button onClick={props.onExport} disabled={props.settingsRequireNewRun}
+        <button onClick={props.onExport} disabled={!hasBest || props.settingsRequireNewRun}
           className="rounded bg-slate-200 px-3 py-1.5 text-sm text-slate-700 disabled:opacity-50">
           Export best
         </button>

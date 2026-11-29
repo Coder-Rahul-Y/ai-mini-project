@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef } from "react";
 import type { MutableRefObject } from "react";
-import type { Morphology, TerrainConfig } from "../types";
-import { buildRects } from "../lib/physics/world";
+import type { Morphology } from "../types";
+import { FLAT_GROUND } from "../lib/physics/world";
 import { anchorPosition } from "../lib/sim/anchors";
 
 interface NodePoint {
@@ -24,7 +24,6 @@ export interface SceneFrame {
 }
 
 interface Props {
-  terrain: TerrainConfig;
   morph: Morphology;
   /** The latest frame; the page updates this each step and we redraw on rAF. */
   frameRef: MutableRefObject<SceneFrame | null>;
@@ -73,9 +72,9 @@ function drawTrees(ctx: CanvasRenderingContext2D, width: number, groundY: number
  * surface (same spawn math as the physics builder in creature.ts), so the
  * selected organism is visible even before any simulation runs.
  */
-function restingPreview(morph: Morphology, groundY: number): NodePoint[] {
+function restingPreview(morph: Morphology): NodePoint[] {
   const lowestBottom = Math.min(...morph.nodes.map((n) => n.y - (n.radius ?? 0.12)));
-  const dy = groundY - lowestBottom + 0.02;
+  const dy = FLAT_GROUND.top - lowestBottom + 0.02;
   return morph.nodes.map((n) => ({
     x: n.x,
     y: n.y + dy,
@@ -87,7 +86,7 @@ function restingPreview(morph: Morphology, groundY: number): NodePoint[] {
  * Canvas renderer. Draws the terrain and the creature each animation frame by
  * reading from `frameRef`, so updating the ref does not trigger React renders.
  */
-export default function SimCanvas({ terrain, morph, frameRef }: Props) {
+export default function SimCanvas({ morph, frameRef }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -106,7 +105,6 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
-    const terrainRects = buildRects(terrain);
 
     const draw = (): void => {
       const width = canvas.getBoundingClientRect().width;
@@ -127,31 +125,25 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
       const livePopulation = frame && frame.morphId === morph.id ? frame.creatures : null;
       // Population frames store the highlighted organism in frame.nodes.
       const nodes = (frame && frame.morphId === morph.id ? frame.nodes : null) ??
-        restingPreview(morph, terrain.groundY);
+        restingPreview(morph);
       const camX = nodes.length ? nodes.reduce((s, n) => s + n.x, 0) / nodes.length : 1.5;
 
       const toX = (x: number): number => width / 2 + (x - camX) * SCALE;
-      const toY = (y: number): number => originYpx - (y - terrain.groundY) * SCALE;
+      const toY = (y: number): number => originYpx - (y - FLAT_GROUND.top) * SCALE;
 
       drawTrees(ctx, width, originYpx, camX);
 
-      // Draw the same solids as the physics engine, starting at their top edges.
-      ctx.fillStyle = "#5b4636";
-      ctx.strokeStyle = "#3f6f2f";
-      ctx.lineWidth = 2;
-      for (const r of terrainRects) {
-        const left = Math.max(0, toX(r.cx - r.hw));
-        const right = Math.min(width, toX(r.cx + r.hw));
-        if (left >= right) continue;
-        const top = toY(r.cy + r.hh);
-        const h = r.hh * 2 * SCALE;
-        ctx.fillRect(left, top, right - left, h);
-        if (r.cy + r.hh === terrain.groundY) {
-          ctx.beginPath();
-          ctx.moveTo(left, top);
-          ctx.lineTo(right, top);
-          ctx.stroke();
-        }
+      const left = Math.max(0, toX(FLAT_GROUND.left));
+      const right = Math.min(width, toX(FLAT_GROUND.right));
+      if (left < right) {
+        ctx.fillStyle = "#5b4636";
+        ctx.fillRect(left, originYpx, right - left, FLAT_GROUND.thickness * SCALE);
+        ctx.strokeStyle = "#3f6f2f";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(left, originYpx);
+        ctx.lineTo(right, originYpx);
+        ctx.stroke();
       }
 
       if (livePopulation?.length) {
@@ -240,14 +232,12 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
     };
     loop();
 
-    window.addEventListener("resize", () => {
-      resize();
-    });
+    window.addEventListener("resize", resize);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
     };
-  }, [terrain, morph, frameRef]);
+  }, [morph, frameRef]);
 
   return <canvas ref={canvasRef} className="h-full w-full" />;
 }

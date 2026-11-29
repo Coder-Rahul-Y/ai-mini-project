@@ -13,9 +13,8 @@ export default function Landing() {
       <h1 className="mt-3 text-4xl font-bold">Neuroevolution of Virtual Creatures</h1>
       <p className="mt-4 text-lg text-slate-600">
         Muscle-bound bodies whose brains are small neural networks, evolved with a
-        genetic algorithm. A simple sensor is enough for creatures to learn to run,
-        jump and survive on different terrains — all simulated deterministically in
-        the browser.
+        genetic algorithm. Design a creature and evolve its controller to run farther
+        on flat ground in a deterministic browser simulation.
       </p>
 
       <div className="mt-6 flex flex-wrap gap-3">
@@ -47,13 +46,13 @@ export default function Landing() {
               <tr>
                 <td className="px-4 py-2 font-medium">Performance</td>
                 <td className="px-4 py-2">
-                  Horizontal distance (run), max jump height (jump), time upright (survive).
+                  Maximum eligible distance travelled to the right.
                 </td>
               </tr>
               <tr>
                 <td className="px-4 py-2 font-medium">Environment</td>
                 <td className="px-4 py-2">
-                  Flat ground, obstacles, pits, or stairs; simulated with planck.js physics at a fixed 1/50&nbsp;s step.
+                  Flat ground simulated with planck.js physics at a fixed 1/50&nbsp;s step.
                 </td>
               </tr>
               <tr>
@@ -77,7 +76,6 @@ export default function Landing() {
           <li>Fixed feedforward network (tanh hidden + output) whose weights are the genome.</li>
           <li>Genetic algorithm: tournament selection, uniform crossover, gaussian mutation, elitism.</li>
           <li>Evaluation runs on Web Workers; a seeded PRNG (mulberry32) keeps every run reproducible.</li>
-          <li>Fitness landscapes are explored on flat, obstacle, pit and stair terrain.</li>
         </ul>
       </section>
 

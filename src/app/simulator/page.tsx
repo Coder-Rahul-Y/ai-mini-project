@@ -8,24 +8,31 @@ import { useSimStore } from "../../store/useSimStore";
 import ControlPanel from "../../components/ControlPanel";
 import GAParamsForm from "../../components/GAParamsForm";
 import FitnessChart from "../../components/FitnessChart";
-import { terrainConfig } from "../../lib/physics/terrain";
+import NetworkView, { NETWORK_REFRESH_SECONDS } from "../../components/NetworkView";
+import LineageView from "../../components/LineageView";
+import type { DisplayedLineage, GenerationLineage } from "../../components/LineageView";
 import { DT, listenForNodeLandings } from "../../lib/physics/world";
 import { EvolutionController } from "../../lib/ga/evolution";
-import { createSession } from "../../lib/sim/episode";
-import type { EpisodeSession } from "../../lib/sim/episode";
+import { evaluateFitness } from "../../lib/ga/fitness";
+import { createSession, runEpisode } from "../../lib/sim/episode";
+import type { EpisodeSession, NetworkSnapshot } from "../../lib/sim/episode";
 import { createImpactSound, preloadImpactSound } from "../../lib/sim/impactSound";
 import { genomeSize, randomGenome } from "../../lib/nn/genome";
 import { networkSpec } from "../../lib/physics/sensors";
 import { mulberry32 } from "../../lib/rng";
-import { CREATURE_STORAGE_KEY, isSavedCreature, readSavedCreatures } from "../../lib/sim/customCreatures";
-import { MORPHOLOGIES } from "../../lib/sim/morphologies";
-import type { ExportBundle, GAConfig, Morphology, Task, TerrainKind } from "../../types";
+import { CREATURE_STORAGE_KEY, readSavedCreatures, validateCreature } from "../../lib/sim/customCreatures";
+import type { ExportBundle, GAConfig, Morphology } from "../../types";
 
 // Canvas must not run during server rendering.
 const SimCanvas = dynamic(
   () => import("../../components/SimCanvas"),
   { ssr: false }
 );
+
+interface NetworkSource {
+  session: EpisodeSession;
+  label: string;
+}
 
 /** Build a renderable frame from a live episode session. */
 function frameFromSession(session: ReturnType<typeof createSession>): SceneFrame {
@@ -67,8 +74,8 @@ function waitForReplayOrSkip(done: Promise<void>): Promise<void> {
   });
 }
 
-function evolutionKey({ config, morphology, terrainKind, task }: ReturnType<typeof useSimStore.getState>): string {
-  return JSON.stringify([config.seed, config.hiddenSize, morphology.id, terrainKind, task]);
+function evolutionKey({ config, morphology }: ReturnType<typeof useSimStore.getState>): string {
+  return JSON.stringify([config.seed, config.hiddenSize, morphology?.id]);
 }
 
 export default function SimulatorPage() {
@@ -82,15 +89,20 @@ export default function SimulatorPage() {
     evaluating: boolean;
   } | null>(null);
   const replayRef = useRef<{ done: Promise<void>; cancel: () => void } | null>(null);
+  const networkSourceRef = useRef<NetworkSource | null>(null);
+  const bestLineageRef = useRef<GenerationLineage | null>(null);
   const impactSoundRef = useRef<{ context: AudioContext; play: (speed: number) => void } | null>(null);
   const runToken = useRef(0);
   const [evaluating, setEvaluating] = useState(false);
   const [replaying, setReplaying] = useState(false);
+  const [networkSample, setNetworkSample] = useState<{ source: NetworkSource; snapshot: NetworkSnapshot } | null>(null);
+  const [displayedLineage, setDisplayedLineage] = useState<DisplayedLineage>(null);
   const [savedCreatures, setSavedCreatures] = useState<Morphology[]>([]);
 
   // ---- lifecycle helpers ------------------------------------------------
-  function ensureController(): EvolutionController {
+  function ensureController(): EvolutionController | null {
     const st = useSimStore.getState();
+    if (!st.morphology) return null;
     const key = evolutionKey(st);
     if (!controllerRef.current || controllerKeyRef.current !== key) {
       controllerRef.current?.dispose();
@@ -98,8 +110,6 @@ export default function SimulatorPage() {
       controllerRef.current = new EvolutionController({
         config: st.config,
         morph: st.morphology,
-        terrain: terrainConfig(st.terrainKind),
-        task: st.task,
       });
       controllerKeyRef.current = key;
     }
@@ -108,16 +118,19 @@ export default function SimulatorPage() {
 
   function recordGeneration(res: Awaited<ReturnType<EvolutionController["previewGeneration"]>>) {
     const st = useSimStore.getState();
-    const gen = st.generation + 1;
+    const gen = res.generation;
     st.pushStats({ generation: gen, ...res.stats });
     st.setGeneration(gen);
     st.setBestGenome(res.bestGenome, res.stats.best, res.maxSteps);
-    startPopulationReplay(res.population, res.bestIndex, res.maxSteps);
+    const lineage = { generation: gen, controller: res.bestLineage };
+    bestLineageRef.current = lineage;
+    startPopulationReplay(res.population, res.bestIndex, res.maxSteps, lineage);
   }
 
   // ---- evolution ---------------------------------------------------------
   async function advanceGeneration(token: number) {
     const controller = ensureController();
+    if (!controller) return;
     const { config } = useSimStore.getState();
     if (pendingGenerationRef.current?.controller !== controller || pendingGenerationRef.current.config !== config) {
       const pending = { controller, config, result: controller.previewGeneration(config), evaluating: true };
@@ -164,17 +177,22 @@ export default function SimulatorPage() {
     controllerKeyRef.current = "";
     pendingGenerationRef.current = null;
     frameRef.current = null;
+    networkSourceRef.current = null;
+    bestLineageRef.current = null;
   }
 
   function onReset() {
     stopSimulation();
     setEvaluating(false);
+    setNetworkSample(null);
+    setDisplayedLineage(null);
     const st = useSimStore.getState();
     st.clearProgress();
     st.setStatus("idle");
   }
 
   function onEvolve() {
+    if (!useSimStore.getState().morphology) return;
     unlockImpactSound();
     onReset();
     evolveLoop();
@@ -196,13 +214,6 @@ export default function SimulatorPage() {
     useSimStore.getState().setStatus("paused");
   }
 
-  async function onStep() {
-    if (controllerRef.current && controllerKeyRef.current !== evolutionKey(useSimStore.getState())) return;
-    unlockImpactSound();
-    onPause();
-    await advanceGeneration(runToken.current);
-  }
-
   // ---- watch mode ----------------------------------------------------------
   function unlockImpactSound() {
     if (!window.AudioContext) return;
@@ -222,12 +233,15 @@ export default function SimulatorPage() {
     replayRef.current?.cancel();
   }
 
-  function replay(step: () => boolean, captureFrame: () => SceneFrame, audibleSession?: EpisodeSession) {
+  function replay(
+    step: () => boolean, captureFrame: () => SceneFrame,
+    session: EpisodeSession, label: string, lineage: DisplayedLineage,
+  ) {
     stopWatch();
     let landingSpeed = 0;
-    const removeLandingListener = audibleSession && listenForNodeLandings(
-      audibleSession.world.world,
-      audibleSession.creature.nodes,
+    const removeLandingListener = listenForNodeLandings(
+      session.world.world,
+      session.creature.nodes,
       (speed) => { landingSpeed = Math.max(landingSpeed, speed); }
     );
     let raf = 0;
@@ -235,7 +249,7 @@ export default function SimulatorPage() {
     const done = new Promise<void>((resolve) => {
       finish = () => {
         cancelAnimationFrame(raf);
-        removeLandingListener?.();
+        removeLandingListener();
         replayRef.current = null;
         setReplaying(false);
         resolve();
@@ -263,6 +277,10 @@ export default function SimulatorPage() {
       // Leave the final snapshot on the canvas for a frame before advancing.
       raf = requestAnimationFrame(finished ? finish : tick);
     };
+    const source = { session, label };
+    if (!networkSourceRef.current) setNetworkSample({ source, snapshot: session.networkSnapshot() });
+    networkSourceRef.current = source;
+    setDisplayedLineage(lineage);
     replayRef.current = { done, cancel: finish };
     setReplaying(true);
     frameRef.current = captureFrame();
@@ -270,12 +288,15 @@ export default function SimulatorPage() {
   }
 
   /** Replay the evaluated generation while the next generation is evaluated. */
-  function startPopulationReplay(genomes: number[][], bestIndex: number, maxSteps: number) {
-    const st = useSimStore.getState();
-    const config = { ...st.config, maxSteps };
+  function startPopulationReplay(genomes: number[][], bestIndex: number, maxSteps: number, lineage: GenerationLineage) {
+    const { config, morphology } = useSimStore.getState();
+    if (!morphology) return;
+    const replayConfig = { ...config, maxSteps };
     const sessions = genomes.map((genome) =>
-      createSession(st.morphology, terrainConfig(st.terrainKind), new Float32Array(genome), config, st.task)
+      createSession(morphology, new Float32Array(genome), replayConfig)
     );
+    const best = sessions[bestIndex] ?? sessions[0];
+    if (!best) return;
 
     replay(() => {
       let finished = true;
@@ -283,35 +304,38 @@ export default function SimulatorPage() {
         if (!session.finished && !session.step()) finished = false;
       }
       return finished;
-    }, () => frameFromPopulation(sessions, bestIndex), sessions[bestIndex]);
+    }, () => frameFromPopulation(sessions, bestIndex), best, `Generation ${lineage.generation} · Best controller`, lineage);
   }
 
-  function watchGenome(genome: Float32Array, maxSteps?: number) {
+  function watchGenome(genome: Float32Array, label: string, lineage: DisplayedLineage, maxSteps?: number) {
     const st = useSimStore.getState();
+    if (!st.morphology) return;
     const config = { ...st.config, maxSteps: maxSteps ?? st.config.maxSteps };
-    const session = createSession(st.morphology, terrainConfig(st.terrainKind), genome, config, st.task);
-    replay(() => session.step(), () => frameFromSession(session), session);
+    const session = createSession(st.morphology, genome, config);
+    replay(() => session.step(), () => frameFromSession(session), session, label, lineage);
   }
 
   function onWatchBest() {
     const st = useSimStore.getState();
     if (!st.bestGenome) return;
     unlockImpactSound();
-    watchGenome(new Float32Array(st.bestGenome), st.bestMaxSteps ?? undefined);
+    watchGenome(new Float32Array(st.bestGenome), `Generation ${st.generation} · Best controller`,
+      bestLineageRef.current ?? "unavailable", st.bestMaxSteps ?? undefined);
   }
 
   function onWatchRandom() {
-    unlockImpactSound();
     const st = useSimStore.getState();
+    if (!st.morphology) return;
+    unlockImpactSound();
     const spec = networkSpec(st.morphology, st.config.hiddenSize);
     const genome = randomGenome(spec, mulberry32((Math.random() * 1e9) | 0));
-    watchGenome(genome);
+    watchGenome(genome, "Random controller", "random");
   }
 
   // ---- export / import ------------------------------------------------
   function onExport() {
     const st = useSimStore.getState();
-    if (!st.bestGenome) {
+    if (!st.morphology || !st.bestGenome) {
       alert("Nothing to export yet — evolve a bit first.");
       return;
     }
@@ -319,8 +343,8 @@ export default function SimulatorPage() {
       app: "neuroevolution-creatures",
       version: 1,
       seed: st.config.seed,
-      task: st.task,
-      terrain: st.terrainKind,
+      task: "run",
+      terrain: "flat",
       morphology: st.morphology,
       genome: st.bestGenome,
       fitness: st.bestFitness,
@@ -344,25 +368,30 @@ export default function SimulatorPage() {
       const st = useSimStore.getState();
       if (token !== runToken.current || st.status === "running" || replayRef.current || pendingGenerationRef.current?.evaluating) return;
       try {
-        const b = JSON.parse(String(reader.result)) as ExportBundle;
-        const exportedMorphology = b?.morphology;
-        const creature = MORPHOLOGIES.find(({ id }) => id === exportedMorphology?.id) ??
-          (isSavedCreature(exportedMorphology) ? exportedMorphology : null);
-        const hiddenSize = b?.config?.hiddenSize ?? st.config.hiddenSize;
-        if (!creature || !Number.isInteger(hiddenSize) || hiddenSize < 1 || hiddenSize > 40 ||
+        const b = JSON.parse(String(reader.result)) as Omit<ExportBundle, "task" | "terrain"> & {
+          task?: unknown; terrain?: unknown;
+        };
+        const creature = b?.morphology;
+        const config = { ...st.config, ...(b?.config ?? { seed: b?.seed ?? st.config.seed }) };
+        const { hiddenSize, maxSteps } = config;
+        if (typeof creature?.id !== "string" || !creature.id.trim() || validateCreature(creature) ||
+          !Number.isInteger(hiddenSize) || hiddenSize < 1 || hiddenSize > 40 ||
+          !Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 40 / DT ||
           !Array.isArray(b.genome) || b.genome.length !== genomeSize(networkSpec(creature, hiddenSize)) ||
           !b.genome.every((weight) => typeof weight === "number" && Number.isFinite(Math.fround(weight)))) {
           throw new Error("Invalid genome export");
         }
+        const genome = new Float32Array(b.genome);
+        const fitness = b.task === "run" && b.terrain === "flat" && Number.isFinite(b.fitness)
+          ? b.fitness
+          : evaluateFitness(runEpisode(creature, genome, config));
         onReset();
         st.setMorphology(creature);
-        st.setTerrain(b.terrain as TerrainKind);
-        st.setTask(b.task as Task);
-        st.setConfig((b.config ?? { seed: b.seed }) as Partial<GAConfig>);
-        st.setBestGenome(b.genome, b.fitness, b.config?.maxSteps);
+        st.setConfig(config);
+        st.setBestGenome(b.genome, fitness, maxSteps);
         st.setGeneration(b.generation ?? 0);
         onPause();
-        watchGenome(new Float32Array(b.genome));
+        watchGenome(genome, "Imported controller", "unavailable");
       } catch {
         alert("Could not import that creature and genome.");
       }
@@ -377,23 +406,41 @@ export default function SimulatorPage() {
   const parametersLocked = status === "running" || evaluating || replaying;
   const generation = useSimStore((s) => s.generation);
   const bestFitness = useSimStore((s) => s.bestFitness);
-  const terrainKind = useSimStore((s) => s.terrainKind);
   const morphology = useSimStore((s) => s.morphology);
+  const hiddenSize = useSimStore((s) => s.config.hiddenSize);
 
-  const terrain = terrainConfig(terrainKind);
+  const hasNetworkSample = networkSample !== null;
+
+  useEffect(() => {
+    if (!hasNetworkSample) return;
+    const timer = window.setInterval(() => {
+      const source = networkSourceRef.current;
+      if (!source) return;
+      setNetworkSample((current) =>
+        current?.source === source && current.snapshot.stepCount === source.session.stepCount
+          ? current
+          : { source, snapshot: source.session.networkSnapshot() }
+      );
+    }, NETWORK_REFRESH_SECONDS * 1000);
+    return () => window.clearInterval(timer);
+  }, [hasNetworkSample]);
 
   useEffect(() => {
     void preloadImpactSound();
     const creatures = readSavedCreatures();
     setSavedCreatures(creatures);
     const id = new URLSearchParams(window.location.search).get("creature");
-    const requested = creatures.find((creature) => creature.id === id);
-    if (requested && JSON.stringify(requested) !== JSON.stringify(useSimStore.getState().morphology)) {
+    const current = useSimStore.getState().morphology;
+    const requested = creatures.find((creature) => creature.id === id) ?? (current ? undefined : creatures[0]);
+    if (requested && JSON.stringify(requested) !== JSON.stringify(current)) {
       selectMorphology(requested);
     }
 
     function sync(event: StorageEvent) {
-      if (event.key === CREATURE_STORAGE_KEY || event.key === null) setSavedCreatures(readSavedCreatures());
+      if (event.key !== CREATURE_STORAGE_KEY && event.key !== null) return;
+      const updated = readSavedCreatures();
+      setSavedCreatures(updated);
+      if (!useSimStore.getState().morphology && updated[0]) selectMorphology(updated[0]);
     }
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
@@ -415,7 +462,7 @@ export default function SimulatorPage() {
         <div>
           <h1 className="text-2xl font-bold">Simulator</h1>
           <p className="text-sm text-slate-500">
-            Status <span className="font-medium text-slate-700">{status}</span>
+            Run · Flat ground · <span className="font-medium text-slate-700">{status}</span>
             {generation > 0 && <> · Generation <span className="font-medium">{generation}</span></>}
             {bestFitness > 0 && <> · Best fitness <span className="font-medium">{bestFitness.toFixed(3)}</span></>}
           </p>
@@ -429,7 +476,14 @@ export default function SimulatorPage() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div className="min-w-0 space-y-4 md:col-span-2">
           <div className="h-[380px] rounded-xl border border-slate-200 bg-white shadow-sm">
-            <SimCanvas terrain={terrain} morph={morphology} frameRef={frameRef as MutableRefObject<SceneFrame | null>} />
+            {morphology ? <SimCanvas morph={morphology} frameRef={frameRef as MutableRefObject<SceneFrame | null>} /> : (
+              <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+                <p className="text-sm text-slate-600">Create a creature or import a controller to start running.</p>
+                <Link href="/creatures" className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-500">
+                  Create a creature
+                </Link>
+              </div>
+            )}
           </div>
           <div className="h-64 rounded-xl border border-slate-200 bg-white py-4 shadow-sm">
             <FitnessChart />
@@ -448,7 +502,6 @@ export default function SimulatorPage() {
               onResume={onResume}
               onWatchBest={onWatchBest}
               onWatchRandom={onWatchRandom}
-              onStep={onStep}
               onReset={onReset}
               onExport={onExport}
               onImport={onImport}
@@ -459,6 +512,13 @@ export default function SimulatorPage() {
           </div>
         </div>
       </div>
+      {morphology && (
+        <>
+          <NetworkView morphology={morphology} hiddenSize={hiddenSize}
+            snapshot={networkSample?.snapshot} label={networkSample?.source.label} replaying={replaying} />
+          <LineageView displayed={displayedLineage} />
+        </>
+      )}
     </main>
   );
 }

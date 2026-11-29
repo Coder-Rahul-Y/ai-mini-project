@@ -1,22 +1,84 @@
-import type { FitnessStats, GAConfig, Genome, Morphology, NetworkSpec, Task, TerrainConfig } from "../../types";
+import type { FitnessStats, GAConfig, Genome, Morphology, NetworkSpec } from "../../types";
 import type { EvalRequest, EvalResponse } from "../../workers/evaluator.worker";
 import type { CloneableRNG } from "../rng";
 import { mulberry32 } from "../rng";
-import { genomeSize, genomeToArray } from "../nn/genome";
+import { genomeBits, genomeSize, genomeToArray } from "../nn/genome";
 import { networkSpec } from "../physics/sensors";
 import { runEpisode } from "../sim/episode";
 import { evaluateFitness } from "./fitness";
 import { initPopulation, evolveGeneration, summarizeFitness } from "./population";
-import type { EvaledPopulation } from "./population";
+import type { EvaledPopulation, GenomeOrigin } from "./population";
 
-interface ScoredGeneration {
+export interface LineageParent {
+  genome: Genome;
+  index: number;
+  fitness: number;
+}
+
+export interface ControllerLineage {
+  spec: NetworkSpec;
+  genome: Genome;
+  index: number;
+  origin?: GenomeOrigin<LineageParent>;
+  lastCrossover?: ControllerCrossover;
+}
+
+export interface ControllerCrossover {
+  generation: number;
+  index: number;
+  genome: Genome;
+  first: LineageParent;
+  second: LineageParent;
+  fromSecondParent: Uint8Array;
+}
+
+interface GenerationHistory {
   evaluated: EvaledPopulation;
+  generation: number;
+  lastCrossovers: Array<ControllerCrossover | undefined>;
+}
+
+interface ScoredGeneration extends GenerationHistory {
   rng: CloneableRNG;
   stats: Omit<FitnessStats, "generation">;
   bestGenome: number[];
+  bestLineage: ControllerLineage;
   population: number[][];
   bestIndex: number;
   maxSteps: number;
+}
+
+function parentAt({ population, fitness }: EvaledPopulation, index: number): LineageParent {
+  return { index, genome: population[index], fitness: fitness[index] };
+}
+
+function resolveParents(origin: GenomeOrigin, previous: EvaledPopulation): GenomeOrigin<LineageParent> {
+  const first = parentAt(previous, origin.first);
+  return origin.kind === "crossover"
+    ? { ...origin, first, second: parentAt(previous, origin.second) }
+    : { ...origin, first };
+}
+
+function traceCrossover(
+  previous: GenerationHistory, origin: GenomeOrigin, genome: Genome, index: number, generation: number,
+): ControllerCrossover | undefined {
+  const earlier = previous.lastCrossovers[origin.first];
+  if (origin.kind !== "crossover" || origin.first === origin.second) return earlier;
+
+  const { fromSecondParent } = origin;
+  const secondEarlier = previous.lastCrossovers[origin.second];
+  if (!fromSecondParent.includes(0)) return secondEarlier;
+  if (!fromSecondParent.includes(1)) return earlier;
+
+  const first = parentAt(previous.evaluated, origin.first);
+  const second = parentAt(previous.evaluated, origin.second);
+  const firstBits = genomeBits(first.genome);
+  const secondBits = genomeBits(second.genome);
+  // Identical genomes carry the newest meaningful crossover from either contributor.
+  if (firstBits.every((bits, i) => bits === secondBits[i])) {
+    return (secondEarlier?.generation ?? 0) > (earlier?.generation ?? 0) ? secondEarlier : earlier;
+  }
+  return { generation, index, genome, first, second, fromSecondParent };
 }
 
 /**
@@ -37,7 +99,7 @@ export class EvolutionController {
     resolve: (fitness: Float32Array) => void;
     reject: (error: Error) => void;
   }>();
-  private lastEvaluated: EvaledPopulation | null = null;
+  private lastGeneration: GenerationHistory | null = null;
   private spec: NetworkSpec;
   private rng: CloneableRNG;
   private disposed = false;
@@ -45,8 +107,6 @@ export class EvolutionController {
   constructor(private opts: {
     config: GAConfig;
     morph: Morphology;
-    terrain: TerrainConfig;
-    task: Task;
   }) {
     this.spec = networkSpec(opts.morph, opts.config.hiddenSize);
     this.rng = mulberry32(opts.config.seed);
@@ -80,8 +140,7 @@ export class EvolutionController {
 
   /** Evaluate a single genome on the main thread (fallback + watch mode). */
   evaluateOne(genome: Genome, config = this.opts.config): number {
-    const result = runEpisode(this.opts.morph, this.opts.terrain, genome, config, this.opts.task);
-    return evaluateFitness(this.opts.task, result);
+    return evaluateFitness(runEpisode(this.opts.morph, genome, config));
   }
 
   /** Evaluate the whole population (workers when possible). */
@@ -124,10 +183,7 @@ export class EvolutionController {
       const req: EvalRequest = {
         id,
         morph: this.opts.morph,
-        terrain: this.opts.terrain,
         config,
-        task: this.opts.task,
-        spec: this.spec,
         genomeSize: this.genomeSize,
         packed,
       };
@@ -138,9 +194,13 @@ export class EvolutionController {
   /** Score the next generation without advancing the lineage until it is displayed. */
   async previewGeneration(config: GAConfig): Promise<ScoredGeneration> {
     const rng = this.rng.clone();
-    const population = this.lastEvaluated
-      ? evolveGeneration(this.lastEvaluated, config, rng).nextPopulation
-      : initPopulation(config.populationSize, this.spec, config.seed);
+    const previous = this.lastGeneration;
+    const generation = (previous?.generation ?? 0) + 1;
+    const bred = previous && evolveGeneration(previous.evaluated, config, rng);
+    const population = bred?.nextPopulation ?? initPopulation(config.populationSize, this.spec, config.seed);
+    const lastCrossovers = previous && bred
+      ? bred.origins.map((origin, index) => traceCrossover(previous, origin, population[index], index, generation))
+      : population.map(() => undefined);
     const fitness = await this.evaluatePopulation(population, config);
 
     let bestIdx = 0;
@@ -148,9 +208,18 @@ export class EvolutionController {
 
     return {
       evaluated: { population, fitness },
+      generation,
+      lastCrossovers,
       rng,
       stats: summarizeFitness(fitness),
       bestGenome: genomeToArray(population[bestIdx]),
+      bestLineage: {
+        spec: this.spec,
+        genome: population[bestIdx],
+        index: bestIdx,
+        origin: previous && bred ? resolveParents(bred.origins[bestIdx], previous.evaluated) : undefined,
+        lastCrossover: lastCrossovers[bestIdx],
+      },
       population: population.map(genomeToArray),
       bestIndex: bestIdx,
       maxSteps: config.maxSteps,
@@ -158,7 +227,11 @@ export class EvolutionController {
   }
 
   commitGeneration(generation: ScoredGeneration): void {
-    this.lastEvaluated = generation.evaluated;
+    this.lastGeneration = {
+      evaluated: generation.evaluated,
+      generation: generation.generation,
+      lastCrossovers: generation.lastCrossovers,
+    };
     this.rng = generation.rng;
   }
 
