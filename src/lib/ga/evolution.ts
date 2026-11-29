@@ -22,7 +22,10 @@ export class EvolutionController {
   private workers: Worker[] = [];
   private nextWorker = 0;
   private nextId = 0;
-  private pending = new Map<number, (f: Float32Array) => void>();
+  private pending = new Map<number, {
+    resolve: (fitness: Float32Array) => void;
+    reject: (error: Error) => void;
+  }>();
   private population: Genome[];
   private spec: NetworkSpec;
   private rng: RNG;
@@ -55,10 +58,10 @@ export class EvolutionController {
         { type: "module" }
       );
       w.onmessage = (ev: MessageEvent<EvalResponse>) => {
-        const resolve = this.pending.get(ev.data.id);
-        if (resolve) {
+        const evaluation = this.pending.get(ev.data.id);
+        if (evaluation) {
           this.pending.delete(ev.data.id);
-          resolve(ev.data.fitness);
+          evaluation.resolve(ev.data.fitness);
         }
       };
       this.workers.push(w);
@@ -66,20 +69,20 @@ export class EvolutionController {
   }
 
   /** Evaluate a single genome on the main thread (fallback + watch mode). */
-  evaluateOne(genome: Genome): number {
-    const result = runEpisode(this.opts.morph, this.opts.terrain, genome, this.opts.config);
+  evaluateOne(genome: Genome, config = this.opts.config): number {
+    const result = runEpisode(this.opts.morph, this.opts.terrain, genome, config);
     return evaluateFitness(this.opts.task, result);
   }
 
   /** Evaluate the whole population (workers when possible). */
-  private async evaluatePopulation(): Promise<number[]> {
+  private async evaluatePopulation(config: GAConfig): Promise<number[]> {
     if (this.workers.length === 0) {
-      return this.population.map((g) => this.evaluateOne(g));
+      return this.population.map((g) => this.evaluateOne(g, config));
     }
-    return this.evaluateWithWorkers();
+    return this.evaluateWithWorkers(config);
   }
 
-  private evaluateWithWorkers(): Promise<number[]> {
+  private evaluateWithWorkers(config: GAConfig): Promise<number[]> {
     const pop = this.population;
     const gs = this.genomeSize;
     const n = this.workers.length;
@@ -95,7 +98,7 @@ export class EvolutionController {
       for (let i = 0; i < size; i++) {
         packed.set(pop[start + i], i * gs);
       }
-      jobs.push(this.dispatch(w, packed));
+      jobs.push(this.dispatch(w, packed, config));
     }
 
     return Promise.all(jobs).then((chunks) => {
@@ -105,15 +108,15 @@ export class EvolutionController {
     });
   }
 
-  private dispatch(workerIndex: number, packed: Float32Array): Promise<Float32Array> {
-    return new Promise((resolve) => {
+  private dispatch(workerIndex: number, packed: Float32Array, config: GAConfig): Promise<Float32Array> {
+    return new Promise((resolve, reject) => {
       const id = this.nextId++;
-      this.pending.set(id, resolve);
+      this.pending.set(id, { resolve, reject });
       const req: EvalRequest = {
         id,
         morph: this.opts.morph,
         terrain: this.opts.terrain,
-        config: this.opts.config,
+        config,
         task: this.opts.task,
         spec: this.spec,
         genomeSize: this.genomeSize,
@@ -124,14 +127,16 @@ export class EvolutionController {
   }
 
   /** Advance one generation and return its summary + best genome. */
-  async runGeneration(): Promise<{
+  async runGeneration(maxSteps = this.opts.config.maxSteps): Promise<{
     stats: { best: number; avg: number; worst: number };
     bestGenome: number[];
     /** The evaluated generation, used by the main thread for live replay. */
     population: number[][];
     bestIndex: number;
+    maxSteps: number;
   }> {
-    const fitness = await this.evaluatePopulation();
+    const config = { ...this.opts.config, maxSteps };
+    const fitness = await this.evaluatePopulation(config);
 
     // Best individual of THIS generation (before evolving).
     let bestIdx = 0;
@@ -141,7 +146,7 @@ export class EvolutionController {
 
     const { nextPopulation, nextRng, stats } = evolveGeneration(
       { population: this.population, fitness },
-      this.opts.config,
+      config,
       this.rng
     );
 
@@ -153,6 +158,7 @@ export class EvolutionController {
       bestGenome,
       population: evaluatedPopulation,
       bestIndex: bestIdx,
+      maxSteps,
     };
   }
 
@@ -160,6 +166,9 @@ export class EvolutionController {
     this.disposed = true;
     for (const w of this.workers) w.terminate();
     this.workers = [];
+    for (const evaluation of this.pending.values()) {
+      evaluation.reject(new DOMException("Evaluation cancelled", "AbortError"));
+    }
     this.pending.clear();
   }
 }

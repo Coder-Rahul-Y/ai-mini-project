@@ -3,12 +3,14 @@ import { useSimStore } from "../store/useSimStore";
 import type { Task, TerrainKind } from "../types";
 
 interface Props {
+  parametersLocked: boolean;
   onEvolve: () => void;
   onPause: () => void;
   onResume: () => void;
   onWatchBest: () => void;
   onWatchRandom: () => void;
   onStep: () => void;
+  onReset: () => void;
   onExport: () => void;
   onImport: (file: File) => void;
 }
@@ -22,8 +24,9 @@ export default function ControlPanel(props: Props) {
   const terrainKind = useSimStore((s) => s.terrainKind);
   const morphology = useSimStore((s) => s.morphology);
   const generation = useSimStore((s) => s.generation);
+  const finishGenerationReplay = useSimStore((s) => s.finishGenerationReplay);
 
-  const { setTask, setTerrain, setMorphology } = useSimStore.getState();
+  const { setTask, setTerrain, setMorphology, setFinishGenerationReplay } = useSimStore.getState();
 
   return (
     <div className="space-y-3">
@@ -33,7 +36,7 @@ export default function ControlPanel(props: Props) {
             onClick={props.onEvolve}
             className="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
           >
-            {generation === 0 ? "Evolve" : "Evolve more"}
+            {generation === 0 ? "Evolve" : "Start new run"}
           </button>
         ) : (
           <button
@@ -43,7 +46,7 @@ export default function ControlPanel(props: Props) {
             Pause
           </button>
         )}
-        {status === "idle" && generation > 0 && (
+        {status === "paused" && generation > 0 && (
           <button onClick={props.onResume} className="rounded bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">
             Resume
           </button>
@@ -57,9 +60,28 @@ export default function ControlPanel(props: Props) {
         <button onClick={props.onWatchRandom} className="rounded bg-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">
           Watch random
         </button>
+        <button type="button" onClick={props.onReset} className="rounded border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
+          Reset
+        </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={finishGenerationReplay}
+        onClick={() => setFinishGenerationReplay(!useSimStore.getState().finishGenerationReplay)}
+        className="flex w-full items-center justify-between gap-2 rounded border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
+      >
+        Finish generation replay
+        <span
+          aria-hidden="true"
+          className={`rounded px-2 py-0.5 text-xs font-semibold ${finishGenerationReplay ? "bg-indigo-100 text-indigo-800" : "bg-slate-100 text-slate-600"}`}
+        >
+          {finishGenerationReplay ? "On" : "Off"}
+        </span>
+      </button>
+
+      <fieldset disabled={props.parametersLocked} aria-label="Scenario settings" className="grid grid-cols-2 gap-3 disabled:opacity-50">
         <label className="block">
           <span className="mb-1 block text-xs text-slate-500">Task</span>
           <select
@@ -112,16 +134,18 @@ export default function ControlPanel(props: Props) {
             />
           </div>
         </label>
-      </div>
+      </fieldset>
 
       <div className="flex gap-2">
         <button onClick={props.onExport} className="rounded bg-slate-200 px-3 py-1.5 text-sm text-slate-700">
           Export best
         </button>
-        <label className="rounded bg-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-300">
-          Import
-          <input type="file" accept=".json" className="hidden" onChange={(e) => e.target.files?.[0] && props.onImport(e.target.files[0])} />
-        </label>
+        <fieldset disabled={props.parametersLocked} className="disabled:opacity-50">
+          <label className="block rounded bg-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-300">
+            Import
+            <input type="file" accept=".json" className="hidden" onChange={(e) => e.target.files?.[0] && props.onImport(e.target.files[0])} />
+          </label>
+        </fieldset>
       </div>
     </div>
   );

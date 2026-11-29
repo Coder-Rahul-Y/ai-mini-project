@@ -24,6 +24,8 @@ interface SimState {
   history: FitnessStats[];
   bestGenome: number[] | null;
   bestFitness: number;
+  bestMaxSteps: number | null;
+  finishGenerationReplay: boolean;
 
   // scenario config
   task: Task;
@@ -35,12 +37,13 @@ interface SimState {
   setStatus: (s: RunStatus) => void;
   setGeneration: (g: number) => void;
   pushStats: (s: FitnessStats) => void;
-  setBestGenome: (g: number[] | null, fitness?: number) => void;
+  setBestGenome: (g: number[] | null, fitness?: number, maxSteps?: number) => void;
+  setFinishGenerationReplay: (enabled: boolean) => void;
   setTask: (t: Task) => void;
   setTerrain: (t: TerrainKind) => void;
   setMorphology: (id: string) => void;
   setConfig: (patch: Partial<GAConfig>) => void;
-  reset: () => void;
+  clearProgress: () => void;
 }
 
 export const useSimStore = create<SimState>((set) => ({
@@ -49,6 +52,8 @@ export const useSimStore = create<SimState>((set) => ({
   history: [],
   bestGenome: null,
   bestFitness: 0,
+  bestMaxSteps: null,
+  finishGenerationReplay: true,
 
   task: "run",
   terrainKind: "flat",
@@ -58,26 +63,24 @@ export const useSimStore = create<SimState>((set) => ({
   setStatus: (status) => set({ status }),
   setGeneration: (generation) => set({ generation }),
   pushStats: (s) => set((st) => ({ history: [...st.history, s] })),
-  setBestGenome: (bestGenome, fitness) =>
+  setBestGenome: (bestGenome, fitness, maxSteps) =>
     set((st) => ({
       bestGenome,
       bestFitness: fitness ?? st.bestFitness,
+      bestMaxSteps: bestGenome ? maxSteps ?? st.config.maxSteps : null,
     })),
+  setFinishGenerationReplay: (finishGenerationReplay) => set({ finishGenerationReplay }),
   setTask: (task) => set({ task }),
   setTerrain: (terrainKind) => set({ terrainKind }),
   setMorphology: (id) => set({ morphology: getMorphology(id) }),
   setConfig: (patch) => set((st) => ({ config: { ...st.config, ...patch } })),
-  reset: () =>
+  clearProgress: () =>
     set({
-      status: "idle",
       generation: 0,
       history: [],
       bestGenome: null,
       bestFitness: 0,
-      task: "run",
-      terrainKind: "flat",
-      morphology: getMorphology(DEFAULT_MORPHOLOGY_ID),
-      config: DEFAULT_CONFIG,
+      bestMaxSteps: null,
     }),
 }));
 

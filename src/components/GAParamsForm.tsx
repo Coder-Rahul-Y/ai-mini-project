@@ -1,4 +1,6 @@
 "use client";
+import { useState } from "react";
+import { DT } from "../lib/physics/world";
 import { useSimStore, DEFAULT_CONFIG } from "../store/useSimStore";
 
 const FIELDS: Array<{ key: keyof typeof DEFAULT_CONFIG; label: string; min: number; max: number; step: number }> = [
@@ -9,16 +11,17 @@ const FIELDS: Array<{ key: keyof typeof DEFAULT_CONFIG; label: string; min: numb
   { key: "eliteCount", label: "Elites", min: 0, max: 30, step: 1 },
   { key: "tournamentSize", label: "Tournament size", min: 2, max: 12, step: 1 },
   { key: "hiddenSize", label: "Hidden neurons", min: 1, max: 40, step: 1 },
-  { key: "maxSteps", label: "Max steps", min: 50, max: 2000, step: 50 },
 ];
 
-export default function GAParamsForm() {
+export default function GAParamsForm({ parametersLocked }: { parametersLocked: boolean }) {
   const config = useSimStore((s) => s.config);
   const setConfig = useSimStore((s) => s.setConfig);
+  const [durationDraft, setDurationDraft] = useState<string | null>(null);
+  const stepsPerSecond = 1 / DT;
 
   return (
-    <div className="space-y-3">
-      <div className="text-sm font-semibold text-slate-600">Genetic algorithm</div>
+    <fieldset disabled={parametersLocked} className="space-y-3 disabled:opacity-50">
+      <legend className="text-sm font-semibold text-slate-600">Genetic algorithm</legend>
       <div className="grid grid-cols-2 gap-3">
         {FIELDS.map((f) => (
           <label key={f.key} className="block">
@@ -34,6 +37,28 @@ export default function GAParamsForm() {
             />
           </label>
         ))}
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-500">Episode duration (seconds)</span>
+          <input
+            type="number"
+            className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
+            value={durationDraft ?? config.maxSteps / stepsPerSecond}
+            min={1}
+            max={40}
+            step={DT}
+            onChange={(e) => setDurationDraft(e.currentTarget.value)}
+            onBlur={(e) => {
+              const input = e.currentTarget;
+              if (durationDraft !== null && input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+                setConfig({ maxSteps: Math.round(input.valueAsNumber * stepsPerSecond) });
+              }
+              setDurationDraft(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+          />
+        </label>
       </div>
       <button
         onClick={() => setConfig({ seed: Math.floor(Math.random() * 100000) })}
@@ -41,6 +66,6 @@ export default function GAParamsForm() {
       >
         🎲 New random seed
       </button>
-    </div>
+    </fieldset>
   );
 }

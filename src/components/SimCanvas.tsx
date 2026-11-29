@@ -25,6 +25,41 @@ interface Props {
 
 /** Pixels per metre — crank up for small creatures. */
 const SCALE = 70;
+const TREE_SPACING = 2.6;
+const TREE_PARALLAX = 0.8;
+const TREE_HEIGHTS = [1.35, 1.8, 1.55, 2.1, 1.45, 1.7];
+const TREE_GREENS = ["#79a691", "#6b9a84", "#85ad98"];
+
+/** Draw the visible section of a row of trees anchored in world space. */
+function drawTrees(ctx: CanvasRenderingContext2D, width: number, groundY: number, camX: number): void {
+  const backgroundX = camX * TREE_PARALLAX;
+  const halfView = width / (2 * SCALE);
+  const first = Math.floor((backgroundX - halfView) / TREE_SPACING);
+  const last = Math.ceil((backgroundX + halfView) / TREE_SPACING);
+
+  for (let index = first; index <= last; index++) {
+    const variant = ((index % TREE_HEIGHTS.length) + TREE_HEIGHTS.length) % TREE_HEIGHTS.length;
+    const x = width / 2 + (index * TREE_SPACING - backgroundX) * SCALE;
+    const treeHeight = TREE_HEIGHTS[variant] * SCALE;
+    const canopyWidth = treeHeight * 0.29;
+    const trunkWidth = treeHeight * 0.065;
+
+    ctx.fillStyle = "#948772";
+    ctx.fillRect(x - trunkWidth / 2, groundY - treeHeight * 0.38, trunkWidth, treeHeight * 0.38);
+
+    ctx.fillStyle = TREE_GREENS[variant % TREE_GREENS.length];
+    ctx.beginPath();
+    ctx.moveTo(x, groundY - treeHeight);
+    ctx.lineTo(x + canopyWidth * 0.66, groundY - treeHeight * 0.65);
+    ctx.lineTo(x + canopyWidth * 0.37, groundY - treeHeight * 0.65);
+    ctx.lineTo(x + canopyWidth, groundY - treeHeight * 0.24);
+    ctx.lineTo(x - canopyWidth, groundY - treeHeight * 0.24);
+    ctx.lineTo(x - canopyWidth * 0.37, groundY - treeHeight * 0.65);
+    ctx.lineTo(x - canopyWidth * 0.66, groundY - treeHeight * 0.65);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
 
 interface NodePoint {
   x: number;
@@ -90,14 +125,15 @@ export default function SimCanvas({ terrain, morph, frameRef }: Props) {
       // morphology; otherwise we show a resting preview of the selected one.
       const frame = frameRef.current;
       const livePopulation = frame && frame.morphId === morph.id ? frame.creatures : null;
-      const nodes = livePopulation?.[0]?.nodes ??
-        (frame && frame.morphId === morph.id ? frame.nodes : null) ??
+      // Population frames store the highlighted organism in frame.nodes.
+      const nodes = (frame && frame.morphId === morph.id ? frame.nodes : null) ??
         restingPreview(morph, terrain.groundY);
-      const allNodes = livePopulation?.flatMap((creature) => creature.nodes) ?? nodes;
-      const camX = allNodes.length ? allNodes.reduce((s, n) => s + n.x, 0) / allNodes.length : 1.5;
+      const camX = nodes.length ? nodes.reduce((s, n) => s + n.x, 0) / nodes.length : 1.5;
 
       const toX = (x: number): number => width / 2 + (x - camX) * SCALE;
       const toY = (y: number): number => originYpx - (y - terrain.groundY) * SCALE;
+
+      drawTrees(ctx, width, originYpx, camX);
 
       // Terrain.
       const rects = buildRects(terrain);
